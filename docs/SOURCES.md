@@ -14,6 +14,7 @@ from third-party LUTs.
 | N-Log | Nikon, "N-Log Specification Document" |
 | F-Log, F-Log2 | Fujifilm, "F-Log Data Sheet" and "F-Log2 Data Sheet" |
 | Blackmagic Film Gen 5, Blackmagic Wide Gamut | Blackmagic Design, "Generation 5 Color Science" technical note |
+| Apple Log | Apple, "Apple Log Profile White Paper" |
 | DaVinci Intermediate, DaVinci Wide Gamut | Blackmagic Design, "DaVinci Resolve 17 Wide Gamut Intermediate" |
 | ACEScct, AP0, AP1 | Academy, S-2016-001 and S-2014-004 |
 | CIEDE2000 | Sharma, Wu, Dalal, "The CIEDE2000 Color-Difference Formula", 2005 |

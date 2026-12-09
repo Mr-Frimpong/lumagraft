@@ -29,6 +29,7 @@ curves = {
     "bmdfilm5": oetf_BlackmagicFilmGeneration5(x),
     "di": oetf_DaVinciIntermediate(x),
     "acescct": log_encoding_ACEScct(x),
+    "applelog": colour.models.log_encoding_AppleLogProfile(x),
 }
 gam = {
     "Rec.709": "ITU-R BT.709", "Rec.2020": "ITU-R BT.2020", "P3-D65": "P3-D65",

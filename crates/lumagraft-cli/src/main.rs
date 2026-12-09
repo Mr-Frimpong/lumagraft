@@ -1,3 +1,221 @@
-fn main() {
-    println!("Hello, world!");
+//! Lumagraft command-line tool. Same engine as the desktop app; works offline.
+
+use lumagraft_core::colorspace::{preset, ColorSpace, SignalRange, WorkingConverter, PRESETS};
+use lumagraft_core::export::{report_text, write_bundle, ExportOptions};
+use lumagraft_core::media::{self, Certainty, Tools};
+use lumagraft_core::normalize::NormalizeOptions;
+use lumagraft_core::session::{run_match, MatchRequest};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+mod selftest;
+
+const HELP: &str = "\
+Lumagraft: copy a colour grade from one clip to another. Runs fully offline.
+
+USAGE
+  lumagraft match --target CLIP --reference GRADED [--reference-source UNGRADED] --out DIR [options]
+  lumagraft probe CLIP          show the clip's camera, log curve and gamut as detected
+  lumagraft presets             list supported camera / display formats
+  lumagraft selftest            measure accuracy on built-in synthetic footage and print the results
+
+MATCH OPTIONS
+  --target CLIP             the clip (or still) to grade
+  --reference GRADED        the graded clip (or still) whose look to copy
+  --reference-source CLIP   the same reference BEFORE grading (enables exact, paired matching)
+  --target-space ID         override detection, e.g. slog3-sgamut3cine (see `presets`)
+  --source-space ID         format of --reference-source
+  --display ID              format of the graded reference (default: detected, else rec709)
+  --target-range full|video override the detected signal range of the target
+  --out DIR                 folder to write the exports into
+  --name NAME               name used in file names (default: the reference's file name)
+  --frames N                frames sampled per clip (default 5)
+  --editors LIST            comma list of resolve,premiere,capcut (default: all)
+  --no-exposure             do not match exposure
+  --no-white-balance        do not match white balance
+  --no-skin                 do not give skin tones extra weight
+  --preview                 also write before / after preview images of the target
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(|s| s.as_str()) {
+        Some("match") => cmd_match(&args[1..]),
+        Some("probe") => cmd_probe(&args[1..]),
+        Some("presets") => {
+            for p in PRESETS {
+                println!("{:<20} {:<11} {}", p.id, p.maker, p.label);
+            }
+            Ok(())
+        }
+        Some("selftest") => selftest::run(),
+        Some("--version") | Some("-V") => {
+            println!("lumagraft {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => {
+            print!("{HELP}");
+            Ok(())
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_flags(args: &[String]) -> Result<(HashMap<String, String>, Vec<String>), String> {
+    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview"];
+    let mut flags = HashMap::new();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if switches.contains(&a.as_str()) {
+            flags.insert(a.clone(), "1".to_string());
+        } else if a.starts_with("--") {
+            let v = args.get(i + 1).ok_or_else(|| format!("{a} needs a value"))?;
+            flags.insert(a.clone(), v.clone());
+            i += 1;
+        } else {
+            rest.push(a.clone());
+        }
+        i += 1;
+    }
+    Ok((flags, rest))
+}
+
+fn describe(info: &media::ClipInfo, det: &media::Detection) {
+    println!("  file      : {}", info.path.display());
+    println!("  video     : {}x{} {} {} {}-bit{}", info.width, info.height, info.codec, info.pix_fmt, info.bit_depth, if info.is_image { " (still)" } else { "" });
+    if !info.camera.is_empty() {
+        println!("  camera    : {}", info.camera);
+    }
+    let tag = |s: &str| if s.is_empty() { "untagged".to_string() } else { s.to_string() };
+    println!("  file tags : transfer {}, primaries {}, range {}", tag(&info.color_transfer), tag(&info.color_primaries), tag(&info.color_range));
+    match det.preset_id.and_then(preset) {
+        Some(p) => println!("  detected  : {} [{}] ({})", p.label, p.id, match det.certainty {
+            Certainty::Stated => "stated by the file",
+            Certainty::Guessed => "best guess, please confirm",
+            Certainty::Unknown => "unknown",
+        }),
+        None => println!("  detected  : nothing, choose with --target-space"),
+    }
+    println!("  levels    : {}", if det.range == SignalRange::Legal { "video" } else { "full" });
+    println!("  evidence  : {}", det.evidence);
+}
+
+fn cmd_probe(args: &[String]) -> Result<(), String> {
+    let path = args.first().ok_or("probe needs a file")?;
+    let tools = Tools::locate()?;
+    let info = media::probe(&tools, Path::new(path))?;
+    let det = media::detect(&info);
+    describe(&info, &det);
+    Ok(())
+}
+
+fn resolve_space(label: &str, info: &media::ClipInfo, override_id: Option<&String>, range_override: Option<&String>, fallback: Option<&str>) -> Result<ColorSpace, String> {
+    let det = media::detect(info);
+    println!("{label}");
+    describe(info, &det);
+    let mut range = det.range;
+    if let Some(r) = range_override {
+        range = match r.as_str() {
+            "full" => SignalRange::Full,
+            "video" | "legal" => SignalRange::Legal,
+            _ => return Err(format!("unknown range '{r}', use full or video")),
+        };
+    }
+    let id = match override_id {
+        Some(id) => id.as_str(),
+        None => match det.preset_id.or(fallback) {
+            Some(id) => id,
+            None => return Err(format!("could not tell which log format {} uses; pass it explicitly (see `lumagraft presets`)", info.path.display())),
+        },
+    };
+    let p = preset(id).ok_or_else(|| format!("unknown format '{id}' (see `lumagraft presets`)"))?;
+    if override_id.is_some() {
+        println!("  using     : {} (set by you)", p.label);
+    }
+    Ok(ColorSpace::new(p.curve, p.gamut, range))
+}
+
+fn cmd_match(args: &[String]) -> Result<(), String> {
+    let (f, _) = parse_flags(args)?;
+    let target = PathBuf::from(f.get("--target").ok_or("--target is required")?);
+    let reference = PathBuf::from(f.get("--reference").ok_or("--reference is required")?);
+    let out = PathBuf::from(f.get("--out").ok_or("--out is required")?);
+    let frames: usize = f.get("--frames").map(|s| s.parse().map_err(|_| "--frames needs a number")).transpose()?.unwrap_or(5);
+    let tools = Tools::locate()?;
+
+    let tinfo = media::probe(&tools, &target)?;
+    let rinfo = media::probe(&tools, &reference)?;
+    let tspace = resolve_space("Target", &tinfo, f.get("--target-space"), f.get("--target-range"), None)?;
+    let display = resolve_space("Reference (graded)", &rinfo, f.get("--display"), None, Some("rec709"))?;
+    if !display.curve.is_display() {
+        return Err("the graded reference must be in a display format (rec709, srgb, p3d65...)".into());
+    }
+
+    let tsize = media::analysis_size(&tinfo, 640);
+    let tpix = media::read_samples(&tools, &tinfo, &media::sample_times(&tinfo, frames), tsize)?;
+    let rsize = media::analysis_size(&rinfo, 640);
+    let rtimes = media::sample_times(&rinfo, frames);
+    let rpix = media::read_samples(&tools, &rinfo, &rtimes, rsize)?;
+
+    let mut src_space = None;
+    let mut spix = Vec::new();
+    if let Some(src) = f.get("--reference-source") {
+        let sinfo = media::probe(&tools, Path::new(src))?;
+        let sspace = resolve_space("Reference (before grading)", &sinfo, f.get("--source-space"), None, None)?;
+        let a = sinfo.width as f64 / sinfo.height as f64;
+        let b = rinfo.width as f64 / rinfo.height as f64;
+        if (a / b - 1.0).abs() > 0.01 {
+            return Err(format!("the reference before ({}x{}) and after ({}x{}) have different shapes; they must be the same frames, uncropped", sinfo.width, sinfo.height, rinfo.width, rinfo.height));
+        }
+        // Same timestamps and same pixel grid as the graded reference.
+        spix = media::read_samples(&tools, &sinfo, &rtimes, rsize)?;
+        src_space = Some(sspace);
+    }
+
+    let req = MatchRequest {
+        target: &tpix,
+        target_space: tspace,
+        reference: &rpix,
+        display,
+        reference_source: src_space.map(|s| (spix.as_slice(), s)),
+        normalize: NormalizeOptions { exposure: !f.contains_key("--no-exposure"), white_balance: !f.contains_key("--no-white-balance"), max_stops: 3.0 },
+        protect_skin: !f.contains_key("--no-skin"),
+        lut_size: 33,
+    };
+    let outcome = run_match(&req);
+    println!();
+    print!("{}", report_text(&outcome, tspace, src_space));
+
+    let editors = f.get("--editors").cloned().unwrap_or_else(|| "resolve,premiere,capcut".to_string());
+    let name = f.get("--name").cloned().unwrap_or_else(|| reference.file_stem().and_then(|s| s.to_str()).unwrap_or("match").to_string());
+    let opt = ExportOptions { name, resolve: editors.contains("resolve"), premiere: editors.contains("premiere"), capcut: editors.contains("capcut") };
+    let mut files = write_bundle(&out, &outcome, tspace, src_space, &opt).map_err(|e| format!("could not write to {}: {e}", out.display()))?;
+    if f.contains_key("--preview") {
+        let frame = media::read_frame(&tools, &tinfo, media::sample_times(&tinfo, 1)[0], tsize.0, tsize.1)?;
+        let conv = WorkingConverter::new(tspace);
+        let after: Vec<_> = frame.pixels.iter().map(|p| outcome.model.apply_clip(&conv, *p, outcome.normalization.gains)).collect();
+        // Weak-match mask: 255 where the reference never contained the target's colour.
+        let weak = lumagraft_core::session::weak_mask(&outcome.model, tspace, outcome.normalization.gains, &frame.pixels);
+        let mut pgm = format!("P5\n{} {}\n255\n", frame.width, frame.height).into_bytes();
+        pgm.extend(weak.iter().map(|w| if *w { 255u8 } else { 0 }));
+        let p = out.join("preview_weak.pgm");
+        std::fs::write(&p, pgm).map_err(|e| e.to_string())?;
+        files.push(p);
+        for (name, px) in [("preview_before.ppm", &frame.pixels), ("preview_after.ppm", &after)] {
+            let p = out.join(name);
+            media::write_ppm(&p, frame.width, frame.height, px).map_err(|e| e.to_string())?;
+            files.push(p);
+        }
+    }
+    println!("\nWrote {} files to {}", files.len(), out.display());
+    Ok(())
 }

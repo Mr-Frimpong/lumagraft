@@ -22,6 +22,7 @@ static float3 make_float3(float x, float y, float z) { float3 r = {x, y, z}; ret
 #define APPLY_LUT(r, g, b, L) make_float3(r, g, b)
 #define _powf powf
 #define _expf expf
+#define _sqrtf sqrtf
 #define _log2f log2f
 #define _fmaxf fmaxf
 #define DCTLUI_SLIDER_FLOAT 0

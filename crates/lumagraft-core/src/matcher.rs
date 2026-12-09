@@ -72,31 +72,34 @@ impl LookModel {
         lut
     }
 
-    /// Fraction of a clip's pixels that fall where the look had sample support.
+    /// How well the reference supports this working-space colour, 0..1: the share of
+    /// the surrounding lattice cell's corners that had reference pixels.
+    #[inline]
+    pub fn support_at(&self, w: Vec3) -> f64 {
+        let n = self.lut.size;
+        let m = (n - 1) as f64;
+        let thr = self.support_threshold();
+        let (idx, t) = crate::lut::tetra_weights([w[0] * m, w[1] * m, w[2] * m], n);
+        (0..4).map(|k| t[k] * (self.support[idx[k]] >= thr) as u8 as f64).sum()
+    }
+
+    /// Fraction of a clip's pixels whose colours the reference actually contained.
     pub fn coverage_of(&self, conv: &WorkingConverter, pixels: &[Vec3], gains: Vec3) -> f64 {
         if pixels.is_empty() {
             return 0.0;
         }
-        let n = self.lut.size;
-        let m = (n - 1) as f64;
-        let thr = self.support_threshold();
-        let mut hit = 0usize;
-        for p in pixels {
-            let w = conv.to_working(*p, gains);
-            let (idx, t) = crate::lut::tetra_weights([w[0] * m, w[1] * m, w[2] * m], n);
-            let s: f64 = (0..4).map(|k| t[k] * (self.support[idx[k]] > thr) as u8 as f64).sum();
-            if s > 0.5 {
-                hit += 1;
-            }
-        }
+        let hit = pixels.iter().filter(|p| self.support_at(conv.to_working(**p, gains)) >= COVERED).count();
         hit as f64 / pixels.len() as f64
     }
 
+    /// A lattice node counts as supported once about eight reference pixels reached it.
     pub fn support_threshold(&self) -> f32 {
-        let total: f32 = self.support.iter().sum();
-        total * 2e-6
+        8.0
     }
 }
+
+/// A colour counts as covered when at least this share of its cell is supported.
+pub const COVERED: f64 = 0.999;
 
 /// Fit baseline + residual LUT to samples (x in working space, y display signal).
 pub fn fit_model(samples: &[Sample], display: ColorSpace, opt: &FitOptions) -> (LookModel, FitResult) {

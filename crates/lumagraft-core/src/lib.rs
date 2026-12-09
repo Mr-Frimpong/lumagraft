@@ -1,6 +1,7 @@
 //! Lumagraft core: colour science, grade estimation and export.
 //! Everything here runs offline; there are no network calls anywhere in the crate.
 
+pub mod accuracy;
 pub mod baseline;
 pub mod colorspace;
 pub mod export;
@@ -10,6 +11,7 @@ pub mod lab;
 pub mod lookmatch;
 pub mod lut;
 pub mod matcher;
+pub mod media;
 pub mod math;
 pub mod normalize;
 pub mod session;

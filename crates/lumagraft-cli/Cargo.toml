@@ -3,4 +3,9 @@ name = "lumagraft-cli"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "lumagraft"
+path = "src/main.rs"
+
 [dependencies]
+lumagraft-core = { path = "../lumagraft-core" }

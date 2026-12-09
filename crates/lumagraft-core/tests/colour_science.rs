@@ -34,6 +34,9 @@ fn curves_match_independent_implementation() {
 fn curves_round_trip() {
     for c in ALL_CURVES {
         let lo = if c.is_display() { 0.0 } else { -0.004 };
+        // Apple Log's published curve is flat below its black offset, so it only
+        // round-trips from there up.
+        let lo = if *c == Curve::AppleLog { -0.004f64.max(-0.05) } else { lo };
         let hi = if c.is_display() { 1.0 } else { 30.0 };
         for i in 0..=2000 {
             let x = lo + (hi - lo) * (i as f64 / 2000.0).powi(3);

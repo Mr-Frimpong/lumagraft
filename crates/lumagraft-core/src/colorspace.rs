@@ -50,6 +50,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { id: "bmdfilm5-wg", label: "Blackmagic Film Gen 5 / Wide Gamut", maker: "Blackmagic", curve: Curve::BmdFilmGen5, gamut: gamut::BMD_WIDE_GAMUT_GEN5 },
     Preset { id: "flog-fgamut", label: "F-Log / F-Gamut", maker: "Fujifilm", curve: Curve::FLog, gamut: gamut::REC2020 },
     Preset { id: "flog2-fgamut", label: "F-Log2 / F-Gamut", maker: "Fujifilm", curve: Curve::FLog2, gamut: gamut::REC2020 },
+    Preset { id: "applelog", label: "Apple Log / BT.2020", maker: "Apple", curve: Curve::AppleLog, gamut: gamut::REC2020 },
     Preset { id: "di-dwg", label: "DaVinci Intermediate / Wide Gamut", maker: "DaVinci", curve: Curve::DavinciIntermediate, gamut: gamut::DAVINCI_WIDE_GAMUT },
     Preset { id: "acescct", label: "ACEScct / AP1", maker: "ACES", curve: Curve::AcesCct, gamut: gamut::ACES_AP1 },
     Preset { id: "rec709", label: "Rec.709 / Gamma 2.4", maker: "Display", curve: Curve::Gamma24, gamut: gamut::REC709 },

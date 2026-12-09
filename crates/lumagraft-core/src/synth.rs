@@ -237,3 +237,36 @@ impl Look {
         ]
     }
 }
+
+/// A scene image: smooth gradients between random scene colours, plus a chart strip.
+pub fn scene_image(scene: Scene, w: usize, h: usize, seed: u64) -> Vec<Vec3> {
+    #[allow(non_snake_case)]
+    let (W, H) = (w, h);
+    let (gw, gh) = (17usize, 10usize);
+    let grid = scene_ap1(scene, gw * gh, seed);
+    let chart = colorchecker_ap1(0.0);
+    let mut px = Vec::with_capacity(W * H);
+    for y in 0..H {
+        for x in 0..W {
+            if y >= H - 40 {
+                px.push(chart[(x * 24 / W).min(23)]);
+                continue;
+            }
+            let fx = x as f64 / (W - 1) as f64 * (gw - 1) as f64;
+            let fy = y as f64 / (H - 41) as f64 * (gh - 1) as f64;
+            let (ix, iy) = ((fx.floor() as usize).min(gw - 2), (fy.floor() as usize).min(gh - 2));
+            let (tx, ty) = (fx - ix as f64, fy - iy as f64);
+            let g = |i: usize, j: usize| grid[i + gw * j];
+            let mut c = [0.0; 3];
+            for k in 0..3 {
+                // interpolate in log so gradients look like light falloff
+                let l = |v: f64| (v.max(1e-4)).ln();
+                let v = l(g(ix, iy)[k]) * (1.0 - tx) * (1.0 - ty) + l(g(ix + 1, iy)[k]) * tx * (1.0 - ty) + l(g(ix, iy + 1)[k]) * (1.0 - tx) * ty + l(g(ix + 1, iy + 1)[k]) * tx * ty;
+                c[k] = v.exp();
+            }
+            px.push(c);
+        }
+    }
+    px
+}
+

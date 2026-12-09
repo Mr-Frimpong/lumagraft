@@ -117,7 +117,7 @@ pub fn run_match(req: &MatchRequest) -> MatchOutcome {
 /// no support in the reference.
 pub fn weak_mask(model: &LookModel, target_space: ColorSpace, gains: Vec3, pixels: &[Vec3]) -> Vec<bool> {
     let conv = WorkingConverter::new(target_space);
-    pixels.iter().map(|p| model.coverage_of(&conv, std::slice::from_ref(p), gains) < 0.5).collect()
+    pixels.iter().map(|p| model.support_at(conv.to_working(*p, gains)) < crate::matcher::COVERED).collect()
 }
 
 /// ΔE2000 between two display images, for the app's comparison read-out.

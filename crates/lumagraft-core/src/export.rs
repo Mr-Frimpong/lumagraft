@@ -41,6 +41,7 @@ fn dctl_decode(curve: Curve) -> String {
         Curve::FLog => "if (y >= 0.100537775223865f) return (_powf(10.0f, (y - 0.790453f) / 0.344676f) - 0.009468f) / 0.555556f;\n    return (y - 0.092864f) / 8.735631f;".to_string(),
         Curve::FLog2 => "if (y >= 0.100686685370811f) return (_powf(10.0f, (y - 0.384316f) / 0.245281f) - 0.064829f) / 5.555556f;\n    return (y - 0.092864f) / 8.799461f;".to_string(),
         Curve::BmdFilmGen5 => "if (y < 8.283605932402494f * 0.005f + 0.09246575342465753f) return (y - 0.09246575342465753f) / 8.283605932402494f;\n    return _expf((y - 0.5300133392291939f) / 0.08692876065491224f) - 0.005494072432257808f;".to_string(),
+        Curve::AppleLog => "const float pt = 47.28711236f * (0.01f + 0.05641088f) * (0.01f + 0.05641088f);\n    if (y >= pt) return _powf(2.0f, (y - 0.69336945f) / 0.08550479f) - 0.00964052f;\n    if (y >= 0.0f) return _sqrtf(y / 47.28711236f) - 0.05641088f;\n    return -0.05641088f;".to_string(),
         Curve::DavinciIntermediate => "if (y <= 0.02740668f) return y / 10.44426855f;\n    return _powf(2.0f, y / 0.07329248f - 7.0f) - 0.0075f;".to_string(),
         Curve::AcesCct => "if (y <= 0.155251141552511f) return (y - 0.0729055341958355f) / 10.5402377416545f;\n    return _powf(2.0f, y * 17.52f - 9.72f);".to_string(),
         Curve::Gamma24 => "return _powf(_fmaxf(y, 0.0f), 2.4f);".to_string(),

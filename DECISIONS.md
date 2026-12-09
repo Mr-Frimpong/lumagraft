@@ -63,3 +63,62 @@ so the confidence figure shown to the user is not self-flattering.
 **D12. Robust re-weighting never distrusts a pixel that is within about one
 8-bit code value.** Without that floor, perfectly clean references had 10 % of
 their pixels flagged as inconsistent.
+
+**D13. Reference-only matching uses optimal transport, with Reinhard as the
+baseline to beat.** Measured on similar scenes: transport mean ΔE 0.7 to 1.9,
+Reinhard 0.7 to 3.0. On very different scenes both copy the reference's overall
+brightness and palette, and the error against "the same grade on your footage"
+is ΔE 15 to 32. That is a property of the problem (the graded picture does not
+say what it looked like before), so the app labels this mode an estimate, caps
+its confidence at 60, and steers people to paired mode for an exact copy.
+
+**D14. Exposure and white balance use medians.** Exposure is the median scene
+luminance and balance is the median log chromaticity, both measured after
+decoding to scene-linear. A cast shifts the median chromaticity by exactly its
+gain, and medians ignore a few saturated objects. Exposure is measured after
+removing the cast, otherwise a warm cast reads as extra exposure. Gains are
+limited to 3 stops. In reference-only mode the transport already absorbs these
+differences, so no separate gains are applied.
+
+**D15. Skin protection is weighting, not a separate transform.** Skin pixels
+get four times the weight in the paired fit, and their error is reported on its
+own. In reference-only mode skin is matched skin-to-skin as its own region. A
+separate skin transform would put a seam in the LUT.
+
+**D16. Lumagraft does not write `.drx` files itself.** The format is Resolve's
+own and undocumented; a hand-written file could load wrongly or break with a
+Resolve update. The export includes a script that makes Resolve apply the LUT,
+grab a still and export the `.drx`, so the PowerGrade is a genuine one.
+
+**D17. The Resolve DCTL does the camera decode in code and loads the look as a
+separate LUT.** This is the one export format that can keep the two apart, and
+it gives exposure and white balance sliders. The test suite compiles every
+generated DCTL as C and compares it with the Rust pipeline (15,200 colours, 20
+presets).
+
+**D18. Decoding is done by ffmpeg run as a local child process.** Writing
+decoders for ProRes, H.264, HEVC and the rest is out of scope and ffmpeg is the
+reference implementation. It is bundled with the app, never downloaded, and no
+part of Lumagraft opens a network connection. Camera detection reads the file's
+tags and the text metadata cameras embed (no exiftool or MediaInfo needed).
+
+**D19. The look is fitted in levels (3, 5, 9, 17, 33 points), each correcting
+what the coarser ones left.** A fine level changes nothing where it has no
+data, so colours the reference never showed are decided by the broad levels
+instead of by a blind extension of fine detail.
+
+**D20. The thresholds are claimed only for colours the reference contained.**
+A colour counts as "contained" when every corner of its lattice cell saw at
+least eight reference pixels. Measured on image-like footage: contained colours
+mean ΔE 0.13 to 0.23, 99th percentile 0.5 to 1.1; colours not contained mean
+1.4 to 1.8, 99th percentile up to 8. No fitting method can know what a grade
+does to a colour it never saw, so the app flags those areas instead.
+
+**D21. A file name beats a Rec.709 tag when detecting the log format.** Cameras
+routinely tag log footage as Rec.709. An end-to-end test caught this, along
+with a second trap: untagged footage under 720 lines is decoded with the BT.601
+matrix by convention, which shifts colours by about ΔE 1 if the file was really
+BT.709. The app shows the matrix and levels it assumed.
+
+**D22. Apple Log added** to the plan's camera list, because iPhone footage is
+common among CapCut users. Formula from Apple's white paper.

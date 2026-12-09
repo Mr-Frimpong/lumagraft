@@ -22,6 +22,7 @@ pub enum Curve {
     FLog,
     FLog2,
     BmdFilmGen5,
+    AppleLog,
     DavinciIntermediate,
     AcesCct,
     /// Display: pure power 2.4 (BT.1886 with zero black)
@@ -45,6 +46,7 @@ pub const ALL_CURVES: &[Curve] = &[
     Curve::FLog,
     Curve::FLog2,
     Curve::BmdFilmGen5,
+    Curve::AppleLog,
     Curve::DavinciIntermediate,
     Curve::AcesCct,
     Curve::Gamma24,
@@ -78,6 +80,14 @@ const BMD_D: f64 = 8.283605932402494;
 const BMD_E: f64 = 0.09246575342465753;
 const BMD_LIN_CUT: f64 = 0.005;
 
+// Apple Log (Apple Log Profile White Paper, 2023)
+const AL_R0: f64 = -0.05641088;
+const AL_RT: f64 = 0.01;
+const AL_C: f64 = 47.28711236;
+const AL_BETA: f64 = 0.00964052;
+const AL_GAMMA: f64 = 0.08550479;
+const AL_DELTA: f64 = 0.69336945;
+
 // DaVinci Intermediate
 const DI_A: f64 = 0.0075;
 const DI_B: f64 = 7.0;
@@ -101,6 +111,7 @@ impl Curve {
             Curve::FLog => "Fujifilm F-Log",
             Curve::FLog2 => "Fujifilm F-Log2",
             Curve::BmdFilmGen5 => "Blackmagic Film Gen 5",
+            Curve::AppleLog => "Apple Log",
             Curve::DavinciIntermediate => "DaVinci Intermediate",
             Curve::AcesCct => "ACEScct",
             Curve::Gamma24 => "Gamma 2.4 (Rec.709 / BT.1886)",
@@ -123,6 +134,7 @@ impl Curve {
             Curve::FLog => "flog",
             Curve::FLog2 => "flog2",
             Curve::BmdFilmGen5 => "bmdfilm5",
+            Curve::AppleLog => "applelog",
             Curve::DavinciIntermediate => "di",
             Curve::AcesCct => "acescct",
             Curve::Gamma24 => "gamma24",
@@ -242,6 +254,15 @@ impl Curve {
                     BMD_A * (x + BMD_B).ln() + BMD_C
                 }
             }
+            Curve::AppleLog => {
+                if x >= AL_RT {
+                    AL_GAMMA * (x + AL_BETA).log2() + AL_DELTA
+                } else if x >= AL_R0 {
+                    AL_C * (x - AL_R0).powi(2)
+                } else {
+                    0.0
+                }
+            }
             Curve::DavinciIntermediate => {
                 if x <= DI_LIN_CUT {
                     x * DI_M
@@ -350,6 +371,16 @@ impl Curve {
                     (y - BMD_E) / BMD_D
                 } else {
                     ((y - BMD_C) / BMD_A).exp() - BMD_B
+                }
+            }
+            Curve::AppleLog => {
+                let pt = AL_C * (AL_RT - AL_R0).powi(2);
+                if y >= pt {
+                    2f64.powf((y - AL_DELTA) / AL_GAMMA) - AL_BETA
+                } else if y >= 0.0 {
+                    (y / AL_C).sqrt() + AL_R0
+                } else {
+                    AL_R0
                 }
             }
             Curve::DavinciIntermediate => {

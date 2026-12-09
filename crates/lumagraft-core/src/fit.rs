@@ -28,13 +28,17 @@ pub struct FitOptions {
     pub smoothness: f64,
     /// Number of robust re-weighting rounds (0 = plain least squares).
     pub robust_rounds: usize,
+    /// Pull toward zero slope where there is no data (first-difference penalty).
+    pub flatness: f64,
+    /// Pull each level's correction toward zero (ridge), so levels stay small where data is thin.
+    pub shrink: f64,
     pub max_iterations: usize,
     pub tolerance: f64,
 }
 
 impl Default for FitOptions {
     fn default() -> Self {
-        FitOptions { size: 33, smoothness: 1e-8, robust_rounds: 2, max_iterations: 400, tolerance: 1e-7 }
+        FitOptions { size: 33, smoothness: 1e-8, robust_rounds: 2, flatness: 1e-4, shrink: 1e-2, max_iterations: 400, tolerance: 1e-7 }
     }
 }
 
@@ -116,6 +120,7 @@ struct Operator<'a> {
     dm: &'a DataMatrix,
     data_scale: f64,
     lambda: f64,
+    gamma: f64,
     mu: f64,
     offs: [isize; 27],
 }
@@ -145,10 +150,15 @@ impl Operator<'_> {
                 for y in 0..n {
                     for x in 0..n {
                         let c = [x, y, z][axis];
+                        let i = x + n * (y + n * z);
+                        if self.gamma > 0.0 && c + 1 < n {
+                            let d = self.gamma * (v[i + st] - v[i]);
+                            out[i + st] += d;
+                            out[i] -= d;
+                        }
                         if c == 0 || c == n - 1 {
                             continue;
                         }
-                        let i = x + n * (y + n * z);
                         let d = self.lambda * (v[i - st] - 2.0 * v[i] + v[i + st]);
                         out[i - st] += d;
                         out[i] -= 2.0 * d;
@@ -175,13 +185,15 @@ impl Operator<'_> {
             }
             v
         };
+        let axis_diag1 = |c: usize| -> f64 { (c >= 1) as u8 as f64 + (c + 1 < n) as u8 as f64 };
         for z in 0..n {
             for y in 0..n {
                 for x in 0..n {
                     let i = x + n * (y + n * z);
                     d[i] = self.dm.a[i * 27 + 13] * self.data_scale
                         + self.mu
-                        + self.lambda * (axis_diag(x) + axis_diag(y) + axis_diag(z));
+                        + self.lambda * (axis_diag(x) + axis_diag(y) + axis_diag(z))
+                        + self.gamma * (axis_diag1(x) + axis_diag1(y) + axis_diag1(z));
                 }
             }
         }
@@ -296,7 +308,7 @@ pub fn solve_dense(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 fn level_sizes(size: usize) -> Vec<usize> {
     let mut v = vec![size];
     let mut s = size;
-    while s > 9 && (s - 1) % 2 == 0 {
+    while s > 3 && (s - 1) % 2 == 0 {
         s = (s - 1) / 2 + 1;
         v.push(s);
     }
@@ -304,29 +316,41 @@ fn level_sizes(size: usize) -> Vec<usize> {
     v
 }
 
-fn solve_level(samples: &[Sample], rw: &[f32], n: usize, init: &Lut3D, prior: &Lut3D, opt: &FitOptions) -> (Lut3D, Vec<f32>) {
-    let dm = accumulate(samples, rw, n);
+/// One level of the multilevel fit: solve for an increment `D` on an `n`-point
+/// lattice so that `current + D` fits the samples. The regularisers act on the
+/// increment only, so a fine level changes nothing where it has no data and the
+/// coarser levels decide how the look extends to unseen colours
+/// (cf. Lee, Wolberg, Shin, "Scattered data interpolation with multilevel B-splines", 1997).
+fn solve_level(samples: &[Sample], rw: &[f32], n: usize, current: &Lut3D, opt: &FitOptions) -> (Lut3D, Vec<f32>) {
+    let resid: Vec<Sample> = samples
+        .iter()
+        .map(|s| {
+            let c = current.apply(s.x);
+            Sample { x: s.x, y: [s.y[0] - c[0], s.y[1] - c[1], s.y[2] - c[2]], w: s.w }
+        })
+        .collect();
+    let dm = accumulate(&resid, rw, n);
     let n3 = n * n * n;
     let h = (n - 1) as f64;
     let op = Operator {
         dm: &dm,
         data_scale: n3 as f64 / dm.total_w.max(1e-30),
         lambda: opt.smoothness * h.powi(4),
-        mu: 1e-6,
+        gamma: opt.flatness * h.powi(2),
+        mu: opt.shrink,
         offs: slot_offsets(n),
     };
-    let mut lut = Lut3D::from_fn(n, |p| init.apply(p));
+    let mut lut = Lut3D::from_fn(n, |p| current.apply(p));
     let mut b = vec![0.0; n3];
     let mut x = vec![0.0; n3];
-    let pri: Vec<Vec3> = Lut3D::from_fn(n, |p| prior.apply(p)).data;
     for c in 0..3 {
         for i in 0..n3 {
-            b[i] = dm.b[i][c] * op.data_scale + op.mu * pri[i][c];
-            x[i] = lut.data[i][c];
+            b[i] = dm.b[i][c] * op.data_scale;
+            x[i] = 0.0;
         }
         pcg(&op, &b, &mut x, opt.max_iterations, opt.tolerance);
         for i in 0..n3 {
-            lut.data[i][c] = x[i];
+            lut.data[i][c] += x[i];
         }
     }
     (lut, dm.support)
@@ -344,10 +368,10 @@ pub fn fit_lut(samples: &[Sample], opt: &FitOptions) -> FitResult {
         o
     });
     let mut rw = vec![1.0f32; samples.len()];
-    let mut lut = prior.clone();
+    let mut lut = prior;
     let mut support = Vec::new();
     for n in level_sizes(opt.size) {
-        let (l, s) = solve_level(samples, &rw, n, &lut, &prior, opt);
+        let (l, s) = solve_level(samples, &rw, n, &lut, opt);
         lut = l;
         support = s;
     }
@@ -371,7 +395,7 @@ pub fn fit_lut(samples: &[Sample], opt: &FitOptions) -> FitResult {
         for (w, r) in rw.iter_mut().zip(&res) {
             *w = if r.is_finite() { if *r <= k { 1.0 } else { (k / r) as f32 } } else { 0.0 };
         }
-        let (l, s) = solve_level(samples, &rw, opt.size, &lut, &prior, opt);
+        let (l, s) = solve_level(samples, &rw, opt.size, &lut, opt);
         lut = l;
         support = s;
     }
