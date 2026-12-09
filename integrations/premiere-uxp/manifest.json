@@ -1,0 +1,21 @@
+{
+  "id": "app.lumagraft.premiere",
+  "name": "Lumagraft",
+  "version": "0.1.0",
+  "main": "index.html",
+  "manifestVersion": 5,
+  "host": { "app": "premierepro", "minVersion": "25.6.0" },
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "lumagraftPanel",
+      "label": { "default": "Lumagraft" },
+      "minimumSize": { "width": 260, "height": 220 },
+      "preferredDockedSize": { "width": 300, "height": 320 }
+    }
+  ],
+  "requiredPermissions": {
+    "localFileSystem": "request",
+    "network": { "domains": [] }
+  }
+}

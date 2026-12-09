@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: sans-serif; font-size: 12px; color: #ddd; padding: 12px; }
+  h1 { font-size: 13px; margin: 0 0 8px; }
+  p { margin: 0 0 10px; color: #aaa; }
+  button { margin: 0 0 8px; }
+  #status { margin-top: 8px; color: #ccc; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+  <h1>Lumagraft</h1>
+  <p>Installs a Lumagraft LUT and adds Lumetri Color to the selected clips. You then choose the LUT under Lumetri &gt; Basic Correction &gt; Input LUT.</p>
+  <button id="pick">1. Choose the exported .cube…</button>
+  <button id="folder">2. Choose Premiere's LUT folder…</button>
+  <button id="apply" disabled>3. Install LUT and add Lumetri to selection</button>
+  <div id="status">Draft: not yet tested in Premiere Pro.</div>
+  <script src="index.js"></script>
+</body>
+</html>
