@@ -15,5 +15,6 @@ pub mod media;
 pub mod math;
 pub mod normalize;
 pub mod session;
+pub mod shotmatch;
 pub mod synth;
 pub mod transfer;

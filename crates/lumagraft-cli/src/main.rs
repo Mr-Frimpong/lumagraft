@@ -16,6 +16,8 @@ Lumagraft: copy a colour grade from one clip to another. Runs fully offline.
 
 USAGE
   lumagraft match --target CLIP --reference GRADED [--reference-source UNGRADED] --out DIR [options]
+  lumagraft shots --hero CLIP --out DIR [--reference GRADED [--reference-source UNGRADED]] CLIP...
+                                match every CLIP to the hero shot's exposure and white balance
   lumagraft probe CLIP          show the clip's camera, log curve and gamut as detected
   lumagraft presets             list supported camera / display formats
   lumagraft selftest            measure accuracy on built-in synthetic footage and print the results
@@ -38,6 +40,16 @@ MATCH OPTIONS
   --no-white-balance        do not match white balance
   --no-skin                 do not give skin tones extra weight
   --preview                 also write before / after preview images of the target
+
+SHOTS OPTIONS
+  --hero CLIP               the shot the others are matched to
+  --hero-space ID           override the hero's detected format
+  --space ID                override the detected format of every other shot
+  --reference GRADED        also copy this look onto every shot (as in `match`, with the hero as target)
+  --reference-source CLIP   the reference before grading, for an exact look match
+  --frames N                frames sampled per clip (default 5)
+  Writes shots/<clip>_to_hero.cube for each clip, <clip>_graded.cube when a look is
+  given, shots.tsv for the editor bridges, and shot-report.txt.
 ";
 
 fn main() -> ExitCode {
@@ -45,6 +57,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(|s| s.as_str()) {
         Some("match") => cmd_match(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
+        Some("shots") => cmd_shots(&args[1..]),
         Some("presets") => {
             for p in PRESETS {
                 println!("{:<20} {:<11} {}", p.id, p.maker, p.label);
@@ -219,6 +232,70 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
             files.push(p);
         }
     }
+    println!("\nWrote {} files to {}", files.len(), out.display());
+    Ok(())
+}
+
+fn cmd_shots(args: &[String]) -> Result<(), String> {
+    use lumagraft_core::shotmatch::{match_shot, shot_stats, write_shot_bundle, ShotOut};
+    let (f, rest) = parse_flags(args)?;
+    let hero = PathBuf::from(f.get("--hero").ok_or("--hero is required")?);
+    let out = PathBuf::from(f.get("--out").ok_or("--out is required")?);
+    if rest.is_empty() {
+        return Err("give at least one clip to match to the hero".into());
+    }
+    let frames: usize = f.get("--frames").map(|s| s.parse().map_err(|_| "--frames needs a number")).transpose()?.unwrap_or(5);
+    let tools = Tools::locate()?;
+    let read = |info: &media::ClipInfo| media::read_samples(&tools, info, &media::sample_times(info, frames), media::analysis_size(info, 480));
+    let hinfo = media::probe(&tools, &hero)?;
+    let hspace = resolve_space("Hero shot", &hinfo, f.get("--hero-space"), None, None)?;
+    let hpix = read(&hinfo)?;
+    let hstats = shot_stats(&hpix, hspace);
+    let opt = NormalizeOptions::default();
+    let mut shots = Vec::new();
+    for clip in &rest {
+        let p = PathBuf::from(clip);
+        let info = media::probe(&tools, &p)?;
+        let space = resolve_space("Shot", &info, f.get("--space"), None, None)?;
+        let pix = read(&info)?;
+        shots.push((p, space, match_shot(&hstats, &pix, space, &opt)));
+    }
+    let outcome = match f.get("--reference") {
+        Some(r) => {
+            let rinfo = media::probe(&tools, Path::new(r))?;
+            let display = resolve_space("Reference (graded)", &rinfo, f.get("--display"), None, Some("rec709"))?;
+            let rsize = media::analysis_size(&rinfo, 640);
+            let rtimes = media::sample_times(&rinfo, frames);
+            let rpix = media::read_samples(&tools, &rinfo, &rtimes, rsize)?;
+            let src = match f.get("--reference-source") {
+                Some(s) => {
+                    let sinfo = media::probe(&tools, Path::new(s))?;
+                    let sspace = resolve_space("Reference (before grading)", &sinfo, f.get("--source-space"), None, None)?;
+                    Some((media::read_samples(&tools, &sinfo, &rtimes, rsize)?, sspace))
+                }
+                None => None,
+            };
+            let req = MatchRequest {
+                target: &hpix,
+                target_space: hspace,
+                reference: &rpix,
+                display,
+                reference_source: src.as_ref().map(|(p, s)| (p.as_slice(), *s)),
+                normalize: opt,
+                protect_skin: true,
+                lut_size: 33,
+            };
+            let o = run_match(&req);
+            println!();
+            print!("{}", report_text(&o, hspace, src.as_ref().map(|(_, s)| *s)));
+            Some(o)
+        }
+        None => None,
+    };
+    let outs: Vec<ShotOut> = shots.iter().map(|(p, s, r)| ShotOut { media_path: p, space: *s, result: r }).collect();
+    let files = write_shot_bundle(&out, &hero, hspace, &outs, outcome.as_ref().map(|o| (&o.model, o.normalization.gains))).map_err(|e| format!("could not write to {}: {e}", out.display()))?;
+    println!();
+    print!("{}", std::fs::read_to_string(out.join("shot-report.txt")).unwrap_or_default());
     println!("\nWrote {} files to {}", files.len(), out.display());
     Ok(())
 }
