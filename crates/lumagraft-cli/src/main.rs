@@ -19,6 +19,7 @@ USAGE
   lumagraft probe CLIP          show the clip's camera, log curve and gamut as detected
   lumagraft presets             list supported camera / display formats
   lumagraft selftest            measure accuracy on built-in synthetic footage and print the results
+  lumagraft demo-clips DIR      write three sample clips (reference before, reference graded, target) to try
 
 MATCH OPTIONS
   --target CLIP             the clip (or still) to grade
@@ -50,6 +51,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("selftest") => selftest::run(),
+        Some("demo-clips") => cmd_demo(&args[1..]),
         Some("--version") | Some("-V") => {
             println!("lumagraft {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -217,5 +219,43 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
         }
     }
     println!("\nWrote {} files to {}", files.len(), out.display());
+    Ok(())
+}
+
+/// Sample clips with a known look, for trying the tool without footage of your own.
+fn cmd_demo(args: &[String]) -> Result<(), String> {
+    use lumagraft_core::synth::{encode_camera, scene_image, Look, Scene};
+    let dir = PathBuf::from(args.first().ok_or("demo-clips needs a folder")?);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tools = Tools::locate().ok();
+    let (w, h) = (1280usize, 720usize);
+    let rs = ColorSpace::from_preset("slog3-sgamut3cine", SignalRange::Legal).unwrap();
+    let ts = ColorSpace::from_preset("vlog-vgamut", SignalRange::Legal).unwrap();
+    let rc = WorkingConverter::new(rs);
+    let before = encode_camera(&scene_image(Scene::General, w, h, 3), rs, 0, 0.0, 1);
+    let graded: Vec<_> = before.iter().map(|p| Look::TealOrange.apply(rc.to_linear_ap1(*p))).collect();
+    let target = encode_camera(&scene_image(Scene::General, w, h, 8), ts, 0, 0.0, 2);
+    for (name, px) in [("reference_before_S-Log3-Cine", &before), ("reference_graded_Rec709", &graded), ("target_V-Log", &target)] {
+        let ppm = dir.join(format!("{name}.ppm"));
+        media::write_ppm(&ppm, w, h, px).map_err(|e| e.to_string())?;
+        if let Some(t) = &tools {
+            let mov = dir.join(format!("{name}.mov"));
+            let ok = std::process::Command::new(&t.ffmpeg)
+                .args(["-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", "24", "-i"])
+                .arg(&ppm)
+                .args(["-t", "2", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"])
+                .arg(&mov)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                let _ = std::fs::remove_file(&ppm);
+                println!("wrote {}", mov.display());
+                continue;
+            }
+        }
+        println!("wrote {}", ppm.display());
+    }
+    println!("\nThe graded reference uses the built-in teal-orange test look, so the right answer is known.");
     Ok(())
 }

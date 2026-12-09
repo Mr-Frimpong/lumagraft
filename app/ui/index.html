@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumagraft</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i></span>Lumagraft</div>
+  <div class="bar-right">
+    <span class="pill" title="Lumagraft never connects to the internet. Everything is computed on this computer.">Works offline</span>
+    <button class="ghost" id="btn-accuracy">Verify accuracy</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="clips" aria-label="Clips">
+    <section class="slot" data-role="reference" tabindex="0">
+      <div class="slot-head"><h2>Reference</h2><span class="hint">the graded look to copy</span></div>
+      <div class="drop"><div class="drop-empty"><strong>Drop the graded clip or still</strong><span>or click to choose</span></div></div>
+    </section>
+    <section class="slot optional" data-role="source" tabindex="0">
+      <div class="slot-head"><h2>Reference, ungraded</h2><span class="hint">optional, makes it exact</span></div>
+      <div class="drop"><div class="drop-empty"><strong>Drop the same clip, ungraded</strong><span>without it the look is an estimate</span></div></div>
+    </section>
+    <section class="slot" data-role="target" tabindex="0">
+      <div class="slot-head"><h2>Target</h2><span class="hint">your footage</span></div>
+      <div class="drop"><div class="drop-empty"><strong>Drop the clip to grade</strong><span>or click to choose</span></div></div>
+    </section>
+  </aside>
+
+  <section class="stage" aria-label="Preview">
+    <div class="viewer" id="viewer">
+      <div class="viewer-empty" id="viewer-empty">
+        <p class="lead">Add a reference and a target to see the match.</p>
+        <p>The preview splits your clip into before and after. Drag the divider to compare.</p>
+      </div>
+      <div class="split hidden" id="split">
+        <img id="img-after" alt="Target after the match" draggable="false">
+        <div class="before-wrap" id="before-wrap"><img id="img-before" alt="Target before the match" draggable="false"></div>
+        <div class="divider" id="divider" role="slider" aria-label="Before and after divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0"><span></span></div>
+        <span class="tag tag-l">Before</span><span class="tag tag-r">After</span>
+      </div>
+      <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busy-text">Matching…</span></div>
+    </div>
+    <div class="transport">
+      <input type="range" id="scrub" min="0" max="1000" value="500" disabled aria-label="Position in the target clip">
+      <label class="check"><input type="checkbox" id="chk-weak" disabled> Show weak areas</label>
+      <span class="weak-note" id="weak-note"></span>
+    </div>
+
+    <div class="panel">
+      <div class="quality" id="quality">
+        <div class="q-empty">Match quality appears here.</div>
+      </div>
+      <div class="controls">
+        <div class="opts">
+          <label class="check"><input type="checkbox" id="opt-exposure" checked> Match exposure</label>
+          <label class="check"><input type="checkbox" id="opt-wb" checked> Match white balance</label>
+          <label class="check"><input type="checkbox" id="opt-skin" checked> Protect skin tones</label>
+        </div>
+        <div class="export">
+          <div class="editors" role="group" aria-label="Export for">
+            <label class="chip"><input type="checkbox" value="resolve" checked><span>DaVinci Resolve</span></label>
+            <label class="chip"><input type="checkbox" value="premiere" checked><span>Premiere Pro</span></label>
+            <label class="chip"><input type="checkbox" value="capcut" checked><span>CapCut</span></label>
+          </div>
+          <button class="primary" id="btn-export" disabled>Export…</button>
+        </div>
+        <p class="export-note" id="export-note">Resolve gets a PowerGrade script, a DCTL and a LUT. Premiere gets a LUT for Lumetri. CapCut gets a LUT to import by hand, because it has no plugin system.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <div class="dlg-head"><h2 id="dlg-title"></h2><button class="ghost" id="dlg-close" aria-label="Close">Close</button></div>
+  <div class="dlg-body" id="dlg-body"></div>
+</dialog>
+<div class="toast hidden" id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

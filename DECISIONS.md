@@ -122,3 +122,22 @@ BT.709. The app shows the matrix and levels it assumed.
 
 **D22. Apple Log added** to the plan's camera list, because iPhone footage is
 common among CapCut users. Formula from Apple's white paper.
+
+**D23. The app's interface is plain HTML, CSS and JavaScript with no build step
+and no web fonts.** Nothing has to be fetched to build or run the interface, and
+the window's content security policy blocks every network request. The app has
+no updater, telemetry or licence check. Its only permissions are window basics
+and native file dialogs.
+
+**D24. The interface uses neutral greys only.** Coloured chrome next to a
+picture shifts how its colours are judged, which matters in a grading tool.
+
+**D25. The app crate is outside the main workspace.** Building the core and
+running its tests then needs no GUI libraries.
+
+**D26. Previews are sent to the window as BMP data URLs.** That avoids an image
+encoding dependency; a 960-pixel preview is about 2 MB and is sent only when
+the frame changes.
+
+**D27. `lumagraft demo-clips` writes sample clips with a known look,** so the
+tool can be tried, and its answer checked, without footage.

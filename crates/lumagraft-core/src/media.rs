@@ -255,7 +255,7 @@ pub fn detect(info: &ClipInfo) -> Detection {
     //    log footage as Rec.709.
     if let Some(name) = info.path.file_name().and_then(|n| n.to_str()) {
         if let Some((id, why)) = scan_text(name) {
-            return Detection { preset_id: Some(id), certainty: Certainty::Guessed, range, evidence: format!("{why} (from the file name)") };
+            return Detection { preset_id: Some(id), certainty: Certainty::Guessed, range, evidence: format!("The file name mentions it ({}). The file itself does not say.", why.split(": ").last().unwrap_or(why).trim_end_matches(" named in metadata")) };
         }
     }
     // 3. Standard video tags that identify a display encoding.

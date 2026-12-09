@@ -1,0 +1,78 @@
+# Lumagraft
+
+Copy the colour grade of one clip onto another, and export it for DaVinci
+Resolve, Premiere Pro and CapCut. Runs entirely on your computer: no account,
+no upload, no internet connection needed.
+
+![Lumagraft](docs/app-screenshot.png)
+
+## What it does
+
+1. Drop in a **reference** (the graded clip or still whose look you want) and a
+   **target** (your footage).
+2. Lumagraft reads each file's camera, log curve and gamut, decodes them with
+   the manufacturer's published formula, matches exposure and white balance,
+   and works out the look in a scene-linear working space.
+3. You see a before/after split of your clip, a confidence score, and where the
+   match is weak.
+4. Export for the editors you use.
+
+## Two ways to match, and how accurate each is
+
+| You supply | What you get | Accuracy |
+|---|---|---|
+| Reference **before and after** grading, plus your target | The grade is recovered pixel by pixel | Mean ΔE2000 about 0.1 to 0.3 on colours the reference contains. This is the "99.9 %" mode. |
+| Only the **graded** reference, plus your target | The look is estimated statistically | Close when the scenes are similar; a rough copy of brightness and palette when they are not. Labelled "Estimate". |
+
+"99.9 % accuracy" is not a standard measure, so Lumagraft uses one that is:
+**mean ΔE2000 under 1.0 and 99th percentile under 2.0**. A ΔE of 1 is about the
+smallest colour difference a person can see side by side. All measured numbers,
+including the cases that do not meet that bar, are in
+[docs/ACCURACY.md](docs/ACCURACY.md), and `lumagraft selftest` reproduces them
+on your own machine.
+
+What no tool of this kind can do: reproduce power windows, masks, tracked or
+keyed corrections, grain, sharpening or glow from the reference, or know what a
+grade does to a colour the reference never showed. Lumagraft reports both.
+
+## What each editor gets
+
+- **DaVinci Resolve**: a script that makes Resolve save a PowerGrade (`.drx`),
+  a DCTL that keeps the camera conversion separate from the look (with exposure
+  and white balance sliders), and a plain `.cube`.
+- **Premiere Pro**: a `.cube` to load as the Input LUT in Lumetri.
+- **CapCut**: a `.cube` to import by hand. CapCut has no plugin system, so
+  there is no way to load it for you.
+
+## Supported formats
+
+Sony S-Log3 (S-Gamut3, S-Gamut3.Cine), Canon Log 2 and 3, Nikon N-Log,
+Panasonic V-Log, ARRI LogC3 and LogC4, RED Log3G10, Blackmagic Film Gen 5,
+Fujifilm F-Log and F-Log2, Apple Log, DaVinci Intermediate, ACEScct; Rec.709,
+sRGB and P3-D65 for graded references. Sources for every formula are in
+[docs/SOURCES.md](docs/SOURCES.md).
+
+## Run it
+
+```
+cargo test --release                 # core tests, offline
+cargo run --release -p lumagraft-cli -- selftest
+cargo run --release -p lumagraft-cli -- demo-clips ./demo
+cargo run --release -p lumagraft-cli -- match \
+    --reference ./demo/reference_graded_Rec709.mov \
+    --reference-source ./demo/reference_before_S-Log3-Cine.mov \
+    --target ./demo/target_V-Log.mov --out ./out --preview
+
+cd app/src-tauri && cargo run        # the desktop app
+```
+
+Reading video needs `ffmpeg` and `ffprobe`. Installers bundle them; when running
+from source they are found on the PATH.
+
+## Layout
+
+- `crates/lumagraft-core`: colour science, matching, export. No dependencies.
+- `crates/lumagraft-cli`: the `lumagraft` command.
+- `app`: the desktop app (Tauri shell, plain HTML/CSS/JS interface).
+- `NOTES.md`: status, open questions, known gaps. `DECISIONS.md`: why things
+  are the way they are.
