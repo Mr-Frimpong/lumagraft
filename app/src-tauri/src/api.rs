@@ -4,7 +4,9 @@
 use crate::image::data_url;
 use lumagraft_core::accuracy;
 use lumagraft_core::colorspace::{preset, ColorSpace, SignalRange, WorkingConverter, PRESETS};
-use lumagraft_core::export::{report_text, write_bundle, ExportOptions};
+use lumagraft_core::editors::{self, resolve::Applied};
+use lumagraft_core::export::{capcut_lut_dir, report_text, safe_name, write_bundle, ExportOptions};
+use lumagraft_core::shotmatch::{match_shot, shot_stats, write_shot_bundle, ShotOut};
 use lumagraft_core::matcher::MatchMode;
 use lumagraft_core::media::{self, Certainty, ClipInfo, Frame, Tools};
 use lumagraft_core::normalize::NormalizeOptions;
@@ -164,11 +166,34 @@ struct Matched {
     source_space: Option<ColorSpace>,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ShotsView {
+    folder: String,
+    report: String,
+    count: usize,
+    with_look: bool,
+}
+
+/// What an editor action did, in words for the person.
+fn applied_text(a: Applied) -> String {
+    match a {
+        Applied::Done(r) => {
+            // The bridge writes "stamp\napplied N\nlog..."; show the part after the stamp.
+            let body: Vec<&str> = r.lines().skip(1).collect();
+            format!("Done in Resolve.\n{}", body.join("\n"))
+        }
+        Applied::UseMenu(m) => format!("Lumagraft could not reach Resolve directly, so the grade is waiting for it.\n{m}"),
+    }
+}
+
 #[derive(Default)]
 pub struct Session {
     tools: Option<Tools>,
     clips: HashMap<String, Loaded>,
     matched: Option<Matched>,
+    last_export: Option<(PathBuf, String)>,
+    last_shots: Option<PathBuf>,
 }
 
 impl Session {
@@ -323,12 +348,95 @@ impl Session {
         self.render(&tools, time)
     }
 
-    pub fn export(&self, dir: &Path, name: &str, editors: &[String]) -> Result<Vec<String>, String> {
+    pub fn export(&mut self, dir: &Path, name: &str, editors: &[String]) -> Result<Vec<String>, String> {
         let m = self.matched.as_ref().ok_or("Run a match before exporting.")?;
         let has = |e: &str| editors.iter().any(|x| x == e);
-        let opt = ExportOptions { name: name.to_string(), resolve: has("resolve"), premiere: has("premiere"), capcut: has("capcut"), install_premiere_lut: has("premiere") };
+        self.last_export = None;
+        let opt = ExportOptions { name: name.to_string(), resolve: has("resolve"), premiere: has("premiere"), capcut: has("capcut"), install_premiere_lut: has("premiere"), install_capcut_lut: has("capcut") };
         let files = write_bundle(dir, &m.outcome, m.target_space, m.source_space, &opt).map_err(|e| format!("Could not write to {}: {e}", dir.display()))?;
+        self.last_export = Some((dir.to_path_buf(), name.to_string()));
         Ok(files.iter().map(|p| p.display().to_string()).collect())
+    }
+
+    /// Put the current match on the clips selected in Resolve's timeline (or the
+    /// clip under the playhead), as a new colour version named "Lumagraft".
+    pub fn apply_in_resolve(&self, name: &str) -> Result<String, String> {
+        let m = self.matched.as_ref().ok_or("Run a match first.")?;
+        let dir = editors::resolve::bridge_dir().join("luts");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut lut = m.outcome.model.bake(m.target_space, m.outcome.normalization.gains, 65);
+        lut.title = format!("Lumagraft {name}");
+        let path = dir.join(format!("Lumagraft_{}.cube", safe_name(name)));
+        std::fs::write(&path, lut.to_cube_string()).map_err(|e| e.to_string())?;
+        let a = editors::resolve::apply(&[editors::resolve::Rule { clip: None, lut: &path }]).map_err(|e| e.to_string())?;
+        Ok(applied_text(a))
+    }
+
+    /// Clips sent from Resolve with Workspace > Scripts > "Lumagraft - Send Clips to Lumagraft".
+    pub fn resolve_clips() -> Result<Vec<String>, String> {
+        let clips = editors::resolve::sent_clips().map_err(|_| "No clips sent from Resolve yet. In Resolve, select the clips and choose Workspace > Scripts > Lumagraft - Send Clips to Lumagraft. (Restart Resolve once after installing Lumagraft so the entry appears.)".to_string())?;
+        let mut seen = std::collections::HashSet::new();
+        Ok(clips.into_iter().map(|(p, _)| p.display().to_string()).filter(|p| seen.insert(p.clone())).collect())
+    }
+
+    /// Match other shots to the target clip (the hero): exposure and white balance
+    /// from the scene, plus the current look when there is one.
+    pub fn match_shots(&mut self, shots: &[String], out: &Path) -> Result<ShotsView, String> {
+        let tools = self.tools()?;
+        let hero = self.clips.get("target").ok_or("Add the hero shot as the Target first: the other shots are matched to it.")?;
+        let hspace = hero.space().ok_or("Choose the target clip's log format.")?;
+        let hero_path = hero.info.path.clone();
+        let shots: Vec<PathBuf> = shots.iter().map(PathBuf::from).filter(|p| *p != hero_path).collect();
+        if shots.is_empty() {
+            return Err("Add at least one other shot.".to_string());
+        }
+        let read = |info: &ClipInfo| media::read_samples(&tools, info, &media::sample_times(info, 5), media::analysis_size(info, 480));
+        let hstats = shot_stats(&read(&hero.info)?, hspace);
+        let opt = NormalizeOptions::default();
+        let mut results = Vec::new();
+        for p in &shots {
+            let info = media::probe(&tools, p)?;
+            let det = media::detect(&info);
+            let mut space = det.preset_id.and_then(preset).map(|pr| ColorSpace::new(pr.curve, pr.gamut, det.range)).filter(|s| !s.curve.is_display());
+            let mut assumed = false;
+            if space.is_none() {
+                space = Some(hspace);
+                assumed = true;
+            }
+            let space = space.unwrap();
+            let mut r = match_shot(&hstats, &read(&info)?, space, &opt);
+            if assumed {
+                r.notes.insert(0, "Camera format not recognised; assumed the same as the hero.".to_string());
+            }
+            results.push((p.clone(), space, r));
+        }
+        let outs: Vec<ShotOut> = results.iter().map(|(p, s, r)| ShotOut { media_path: p, space: *s, result: r }).collect();
+        let look = self.matched.as_ref().map(|m| (&m.outcome.model, m.outcome.normalization.gains));
+        write_shot_bundle(out, &hero_path, hspace, &outs, look).map_err(|e| format!("Could not write to {}: {e}", out.display()))?;
+        self.last_shots = Some(out.to_path_buf());
+        Ok(ShotsView {
+            folder: out.display().to_string(),
+            report: std::fs::read_to_string(out.join("shot-report.txt")).unwrap_or_default(),
+            count: results.len(),
+            with_look: look.is_some(),
+        })
+    }
+
+    /// Put each matched shot's LUT on its clip in Resolve.
+    pub fn apply_shots_in_resolve(&self) -> Result<String, String> {
+        let dir = self.last_shots.as_ref().ok_or("Match the shots first.")?;
+        editors::resolve::apply_shots(dir).map(applied_text).map_err(|e| e.to_string())
+    }
+
+    /// Show the CapCut LUT from the last export in Finder or Explorer, ready to import.
+    pub fn reveal_capcut(&self) -> Result<String, String> {
+        let (dir, _) = self.last_export.as_ref().ok_or("Export for CapCut first.")?;
+        let in_export = std::fs::read_dir(dir.join("CapCut")).map_err(|_| "This export has no CapCut folder.".to_string())?;
+        let cube = in_export.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().map_or(false, |x| x == "cube")).ok_or("No CapCut LUT in the export.")?;
+        let kept = capcut_lut_dir().map(|d| d.join(cube.file_name().unwrap())).filter(|p| p.is_file());
+        let show = kept.unwrap_or(cube);
+        editors::reveal(&show).map_err(|e| e.to_string())?;
+        Ok(show.display().to_string())
     }
 }
 
@@ -396,6 +504,36 @@ pub fn export_bundle(state: tauri::State<AppState>, dir: String, name: String, e
 }
 
 #[tauri::command(async)]
+pub fn apply_in_resolve(state: tauri::State<AppState>, name: String) -> Result<String, String> {
+    lock(&state).apply_in_resolve(&name)
+}
+
+#[tauri::command(async)]
+pub fn resolve_clips() -> Result<Vec<String>, String> {
+    Session::resolve_clips()
+}
+
+#[tauri::command(async)]
+pub fn match_shots(state: tauri::State<AppState>, shots: Vec<String>, dir: String) -> Result<ShotsView, String> {
+    lock(&state).match_shots(&shots, &PathBuf::from(dir))
+}
+
+#[tauri::command(async)]
+pub fn apply_shots_in_resolve(state: tauri::State<AppState>) -> Result<String, String> {
+    lock(&state).apply_shots_in_resolve()
+}
+
+#[tauri::command]
+pub fn reveal_capcut(state: tauri::State<AppState>) -> Result<String, String> {
+    lock(&state).reveal_capcut()
+}
+
+#[tauri::command]
+pub fn reveal_path(path: String) -> Result<(), String> {
+    editors::reveal(Path::new(&path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
 pub fn self_test() -> Vec<AccuracyRow> {
     accuracy::run(|_| {})
         .into_iter()
@@ -446,6 +584,11 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("lumagraft_app_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // Keep editor hand-offs inside the test folder. Only this test touches these variables.
+        std::env::set_var("LUMAGRAFT_BRIDGE_DIR", dir.join("bridge"));
+        std::env::set_var("LUMAGRAFT_RESOLVE_SCRIPTS", dir.join("scripts"));
+        std::env::set_var("LUMAGRAFT_RESOLVE_PYTHON", dir.join("no-resolve-python"));
+        std::env::set_var("LUMAGRAFT_CAPCUT_LUT_DIR", dir.join("capcut-luts"));
         let rs = ColorSpace::from_preset("slog3-sgamut3cine", SignalRange::Legal).unwrap();
         let ts = ColorSpace::from_preset("clog3-cinema", SignalRange::Legal).unwrap();
         let rc = WorkingConverter::new(rs);
@@ -492,6 +635,29 @@ mod tests {
         let files = s.export(&dir.join("out"), "Warm Fade", &["resolve".into(), "capcut".into()]).unwrap();
         assert!(files.iter().any(|f| f.ends_with(".dctl")) && files.iter().any(|f| f.contains("CapCut")));
         assert!(!files.iter().any(|f| f.contains("Premiere")));
+        assert!(dir.join("capcut-luts").read_dir().unwrap().count() == 1, "CapCut LUT kept in its fixed folder");
+
+        // Resolve not reachable: the grade waits in the job and the menu entry is installed.
+        let msg = s.apply_in_resolve("Warm Fade").unwrap();
+        assert!(msg.contains("Workspace > Scripts > Lumagraft - Apply Grade"), "{msg}");
+        let job = std::fs::read_to_string(dir.join("bridge/job.tsv")).unwrap();
+        assert!(job.lines().any(|l| l.starts_with("*\t") && l.ends_with("Lumagraft_Warm_Fade.cube")), "{job}");
+        assert!(dir.join("scripts").join(lumagraft_core::editors::resolve::MENU_APPLY).is_file());
+
+        // Shot matching: a second shot of the hero's scene, one stop under.
+        let dark: Vec<_> = scene_image(Scene::General, 640, 360, 8).iter().map(|p| [p[0] * 0.5, p[1] * 0.5, p[2] * 0.5]).collect();
+        let under = encode_camera(&dark, ts, 0, 0.0, 3);
+        let d = clip(&dir, "shot2_CLog3.mov", &under);
+        assert!(s.match_shots(&[c.display().to_string()], &dir.join("shots")).is_err(), "the hero alone is not a shot list");
+        let sv = s.match_shots(&[d.display().to_string()], &dir.join("shots")).unwrap();
+        assert_eq!(sv.count, 1);
+        assert!(sv.with_look);
+        assert!(sv.report.contains("+1.0"), "{}", sv.report);
+        let msg = s.apply_shots_in_resolve().unwrap();
+        assert!(msg.contains("Apply Grade"));
+        let job = std::fs::read_to_string(dir.join("bridge/job.tsv")).unwrap();
+        assert_eq!(job.lines().filter(|l| !l.starts_with('#')).count(), 2, "hero and shot each get their LUT: {job}");
+        assert!(job.contains("_graded.cube"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

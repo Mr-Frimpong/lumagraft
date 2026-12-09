@@ -40,6 +40,7 @@ MATCH OPTIONS
   --frames N                frames sampled per clip (default 5)
   --editors LIST            comma list of resolve,premiere,capcut (default: all)
   --install-premiere-lut    also copy the LUT into Premiere Pro's Input LUT folder for this user
+  --install-capcut-lut      also keep a copy of the CapCut LUT in ~/Movies (Mac) or Videos (Windows)/Lumagraft LUTs
   --no-exposure             do not match exposure
   --no-white-balance        do not match white balance
   --no-skin                 do not give skin tones extra weight
@@ -93,7 +94,7 @@ fn main() -> ExitCode {
 }
 
 fn parse_flags(args: &[String]) -> Result<(HashMap<String, String>, Vec<String>), String> {
-    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview", "--install-premiere-lut", "--from-resolve", "--apply-in-resolve"];
+    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview", "--install-premiere-lut", "--install-capcut-lut", "--from-resolve", "--apply-in-resolve"];
     let mut flags = HashMap::new();
     let mut rest = Vec::new();
     let mut i = 0;
@@ -221,7 +222,7 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
 
     let editors = f.get("--editors").cloned().unwrap_or_else(|| "resolve,premiere,capcut".to_string());
     let name = f.get("--name").cloned().unwrap_or_else(|| reference.file_stem().and_then(|s| s.to_str()).unwrap_or("match").to_string());
-    let opt = ExportOptions { name, resolve: editors.contains("resolve"), premiere: editors.contains("premiere"), capcut: editors.contains("capcut"), install_premiere_lut: f.contains_key("--install-premiere-lut") };
+    let opt = ExportOptions { name, resolve: editors.contains("resolve"), premiere: editors.contains("premiere"), capcut: editors.contains("capcut"), install_premiere_lut: f.contains_key("--install-premiere-lut"), install_capcut_lut: f.contains_key("--install-capcut-lut") };
     let mut files = write_bundle(&out, &outcome, tspace, src_space, &opt).map_err(|e| format!("could not write to {}: {e}", out.display()))?;
     if f.contains_key("--preview") {
         let frame = media::read_frame(&tools, &tinfo, media::sample_times(&tinfo, 1)[0], tsize.0, tsize.1)?;
@@ -322,11 +323,7 @@ fn cmd_shots(args: &[String]) -> Result<(), String> {
 }
 
 fn resolve_apply_shots(dir: &Path) -> Result<(), String> {
-    use lumagraft_core::editors::resolve::{rules_from_shots, Rule};
-    let manifest = std::fs::read_to_string(dir.join("shots.tsv")).map_err(|e| format!("no shots.tsv in {}: {e}", dir.display()))?;
-    let pairs = rules_from_shots(&manifest);
-    let rules: Vec<Rule> = pairs.iter().map(|(c, l)| Rule { clip: Some(c.as_path()), lut: l.as_path() }).collect();
-    resolve_report(lumagraft_core::editors::resolve::apply(&rules).map_err(|e| e.to_string())?)
+    resolve_report(lumagraft_core::editors::resolve::apply_shots(dir).map_err(|e| format!("could not apply {}: {e}", dir.display()))?)
 }
 
 fn resolve_report(a: lumagraft_core::editors::resolve::Applied) -> Result<(), String> {

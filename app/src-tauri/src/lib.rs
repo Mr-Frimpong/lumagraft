@@ -21,7 +21,13 @@ pub fn run() {
             api::export_bundle,
             api::self_test,
             api::tool_status,
-            api::launch_files
+            api::launch_files,
+            api::apply_in_resolve,
+            api::resolve_clips,
+            api::match_shots,
+            api::apply_shots_in_resolve,
+            api::reveal_capcut,
+            api::reveal_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lumagraft");

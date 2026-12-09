@@ -105,7 +105,7 @@ fn bundle_files_reproduce_the_match() {
     assert!(outcome.confidence.meets_thresholds, "{:?}", outcome.report.holdout);
     assert_eq!(outcome.confidence.label, "Exact match");
     let dir = std::env::temp_dir().join(format!("lumagraft_bundle_{}", std::process::id()));
-    let files = write_bundle(&dir, &outcome, tspace, Some(rspace), &ExportOptions { name: "Test Look".into(), resolve: true, premiere: true, capcut: true, install_premiere_lut: false }).unwrap();
+    let files = write_bundle(&dir, &outcome, tspace, Some(rspace), &ExportOptions { name: "Test Look".into(), resolve: true, premiere: true, capcut: true, install_premiere_lut: false, install_capcut_lut: false }).unwrap();
     assert!(files.len() >= 10);
     let want: Vec<Vec3> = tgt.iter().map(|p| look.apply(tc.to_linear_ap1(*p))).collect();
     let read = |rel: &str| Lut3D::parse_cube(&std::fs::read_to_string(dir.join(rel)).unwrap()).unwrap();
@@ -170,17 +170,21 @@ fn cube_format_round_trips() {
 
 #[test]
 fn premiere_lut_folder_and_install() {
-    use lumagraft_core::export::{install_lut, premiere_lut_dir_for};
+    use lumagraft_core::export::{capcut_lut_dir_for, install_lut, premiere_lut_dir_for};
     use std::path::PathBuf;
     let env = |k: &str| match k {
         "HOME" => Some(PathBuf::from("/Users/a")),
         "APPDATA" => Some(PathBuf::from("C:/Users/a/AppData/Roaming")),
+        "USERPROFILE" => Some(PathBuf::from("C:/Users/a")),
         _ => None,
     };
     assert_eq!(premiere_lut_dir_for("macos", env), Some(PathBuf::from("/Users/a/Library/Application Support/Adobe/Common/LUTs/Technical")));
     assert_eq!(premiere_lut_dir_for("windows", env), Some(PathBuf::from("C:/Users/a/AppData/Roaming/Adobe/Common/LUTs/Technical")));
     assert_eq!(premiere_lut_dir_for("linux", env), None);
     assert_eq!(premiere_lut_dir_for("macos", |_| None), None);
+    assert_eq!(capcut_lut_dir_for("macos", env), Some(PathBuf::from("/Users/a/Movies/Lumagraft LUTs")));
+    assert_eq!(capcut_lut_dir_for("windows", env), Some(PathBuf::from("C:/Users/a/Videos/Lumagraft LUTs")));
+    assert_eq!(capcut_lut_dir_for("linux", env), None);
 
     let dir = std::env::temp_dir().join(format!("lumagraft_install_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

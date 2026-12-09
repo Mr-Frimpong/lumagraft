@@ -69,7 +69,11 @@
           </div>
           <button class="primary" id="btn-export" disabled>Export…</button>
         </div>
-        <p class="export-note" id="export-note">Resolve gets a PowerGrade script, a DCTL and a LUT. Premiere gets a LUT for Lumetri. CapCut gets a LUT to import by hand, because it has no plugin system.</p>
+        <p class="export-note" id="export-note">Resolve gets a PowerGrade script, a DCTL and a LUT. Premiere gets a LUT and a helper panel. CapCut gets a LUT to import once by hand, because it has no plugin system.</p>
+        <div class="direct" role="group" aria-label="Work in the editor">
+          <button class="ghost" id="btn-resolve" disabled title="Puts this match on the clips selected in Resolve's timeline, as a new colour version">Apply in Resolve</button>
+          <button class="ghost" id="btn-shots" disabled title="Match other shots to the target clip, then apply them all">Match more shots…</button>
+        </div>
       </div>
     </div>
   </section>

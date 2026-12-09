@@ -149,6 +149,14 @@ pub mod resolve {
         }
     }
 
+    /// Apply a shot-match folder (its `shots.tsv`) to the matching clips in Resolve.
+    pub fn apply_shots(dir: &Path) -> io::Result<Applied> {
+        let manifest = std::fs::read_to_string(dir.join("shots.tsv"))?;
+        let pairs = rules_from_shots(&manifest);
+        let rules: Vec<Rule> = pairs.iter().map(|(c, l)| Rule { clip: Some(c.as_path()), lut: l.as_path() }).collect();
+        apply(&rules)
+    }
+
     /// Clips sent from Resolve with "Send Clips to Lumagraft": (media path, clip name).
     pub fn sent_clips() -> io::Result<Vec<(PathBuf, String)>> {
         let text = std::fs::read_to_string(bridge_dir().join("clips.tsv"))?;
@@ -161,4 +169,28 @@ pub mod resolve {
             })
             .collect())
     }
+}
+
+/// Show a file in the system file manager (Finder, Explorer), selected where the
+/// system allows it. Used to hand a LUT to editors without a plugin API (CapCut).
+pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
+    let mut c = match std::env::consts::OS {
+        "macos" => {
+            let mut c = std::process::Command::new("open");
+            c.arg("-R").arg(path);
+            c
+        }
+        "windows" => {
+            let mut c = std::process::Command::new("explorer");
+            c.arg(format!("/select,{}", path.display()));
+            c
+        }
+        _ => {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(if path.is_dir() { path } else { path.parent().unwrap_or(path) });
+            c
+        }
+    };
+    // Explorer returns 1 even on success, so only a failure to start counts.
+    c.spawn().map(|_| ())
 }

@@ -165,7 +165,7 @@ main()
     )
 }
 
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
     let s = s.trim_matches('_').to_string();
     if s.is_empty() {
@@ -183,6 +183,10 @@ pub struct ExportOptions {
     /// Also copy the Premiere LUT into Premiere's Input LUT folder
     /// (see [`premiere_lut_dir`]), so it shows up in Lumetri's dropdown.
     pub install_premiere_lut: bool,
+    /// Also copy the CapCut LUT into a fixed "Lumagraft LUTs" folder
+    /// (see [`capcut_lut_dir`]), so CapCut's import keeps finding it after the
+    /// export folder is moved or deleted.
+    pub install_capcut_lut: bool,
 }
 
 /// The Premiere Pro helper panel, embedded so export works offline.
@@ -270,6 +274,27 @@ pub fn premiere_lut_dir_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> 
         _ => return None,
     };
     Some(base.join("Adobe").join("Common").join("LUTs").join("Technical"))
+}
+
+/// A fixed folder for LUTs imported into CapCut: `~/Movies/Lumagraft LUTs` on
+/// macOS, `%USERPROFILE%\\Videos\\Lumagraft LUTs` on Windows. CapCut (desktop) has
+/// no plugin API and keeps its imported LUTs in undocumented storage, so
+/// Lumagraft puts the file somewhere stable and the import click stays manual.
+pub fn capcut_lut_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("LUMAGRAFT_CAPCUT_LUT_DIR") {
+        return Some(PathBuf::from(d));
+    }
+    capcut_lut_dir_for(std::env::consts::OS, |k| std::env::var_os(k).map(PathBuf::from))
+}
+
+/// Testable form of [`capcut_lut_dir`].
+pub fn capcut_lut_dir_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let base = match os {
+        "macos" => env("HOME")?.join("Movies"),
+        "windows" => env("USERPROFILE")?.join("Videos"),
+        _ => return None,
+    };
+    Some(base.join("Lumagraft LUTs"))
 }
 
 /// Copy a `.cube` into `lut_dir`, creating it if needed. Returns the new path.
@@ -382,15 +407,27 @@ pub fn write_bundle(dir: &Path, outcome: &MatchOutcome, target: ColorSpace, refe
             extra.push(p);
         }
         put(d.join("README.txt"), format!(
-"Lumagraft for Premiere Pro\n\n{step1}\n\n2. Select the clips in the timeline and add Lumetri Color.\n   With the Lumagraft panel (optional, Premiere Pro 25.6 or later): Window > UXP Plugins > Lumagraft,\n   then click \"Add Lumetri Color to selected clips\".\n   To install the panel, double-click \"Lumagraft Panel.ccx\" (Creative Cloud installs it and warns that it is\n   not from the marketplace), or load the \"Lumagraft Panel\" folder with Adobe's UXP Developer Tool.\n   Without the panel: drag Lumetri Color onto the clips from the Effects panel.\n\n3. In Lumetri Color > Basic Correction > Input LUT, choose {lut_name}.\n   This click is always done by hand: Premiere's plugin API (UXP) has no way to set the Input LUT.\n   Use Input LUT, not Creative > Look: the file expects the camera's untouched log signal.\n\n4. Turn off any automatic log conversion for the clip first\n   (Modify > Interpret Footage > Color: no input LUT, no colour space override),\n   otherwise the log is converted twice.\n\nThe panel has been tested against stand-ins for Premiere's API, not inside Premiere Pro itself.\nIf it reports an error, steps 1, 3 and 4 work without it.\n"))?;
+"Lumagraft for Premiere Pro\n\n{step1}\n\n2. Select the clips in the timeline and add Lumetri Color.\n   With the Lumagraft panel (optional, Premiere Pro 25.6 or later): Window > UXP Plugins > Lumagraft,\n   then click \"Add Lumetri Color\".\n   To install the panel, double-click \"Lumagraft Panel.ccx\" (Creative Cloud installs it and warns that it is\n   not from the marketplace), or load the \"Lumagraft Panel\" folder with Adobe's UXP Developer Tool.\n   Without the panel: drag Lumetri Color onto the clips from the Effects panel.\n\n3. In Lumetri Color > Basic Correction > Input LUT, choose {lut_name}.\n   This click is always done by hand: Premiere's plugin API (UXP) has no way to set the Input LUT.\n   Use Input LUT, not Creative > Look: the file expects the camera's untouched log signal.\n\n4. Turn off any automatic log conversion for the clip first\n   (Modify > Interpret Footage > Color: no input LUT, no colour space override),\n   otherwise the log is converted twice.\n\nMany clips: set the LUT once as the clip's Input LUT instead (Project panel, right-click the clip >\nModify > Interpret Footage, Input LUT > Browse, choose {cube_file}). Then in the Lumagraft panel select\nthat clip in the timeline, click Learn, select the other clips and click Apply: the panel sets the same\nInput LUT on all of them in one undo step. Use either this or Lumetri's Input LUT for a clip, not both.\n\nThe panel has been tested against stand-ins for Premiere's API, not inside Premiere Pro itself.\nIf it reports an error, steps 1, 3 and 4 work without it.\n"))?;
     }
     if opt.capcut {
         let d = dir.join("CapCut");
         let cube_file = format!("Lumagraft_{name}_{cam}_33.cube");
         // 33 points: the size every CapCut build accepts.
         put(d.join(&cube_file), combined(33, true))?;
+        let installed = if opt.install_capcut_lut {
+            capcut_lut_dir().and_then(|lut_dir| install_lut(&d.join(&cube_file), &lut_dir).ok())
+        } else {
+            None
+        };
+        let where_ = match &installed {
+            Some(p) => format!("{} (a copy Lumagraft keeps there, so it still works if you move this folder)", p.display()),
+            None => cube_file.clone(),
+        };
+        if let Some(p) = installed {
+            extra.push(p);
+        }
         put(d.join("README.txt"), format!(
-"Lumagraft for CapCut\n\nCapCut has no plugin system, so the LUT has to be imported by hand, in the desktop app:\n\n1. Select the clip, open Adjustment > LUT, click Import and choose {cube_file}.\n2. Double-click the LUT to apply it to the clip, and leave Intensity at 100.\n3. Leave CapCut's own log / colour-space conversion for the clip off, so the LUT sees the camera's log signal.\n\nLUT import is a CapCut desktop feature; the mobile and web versions may not offer it.\nCapCut applies LUTs at lower precision than Resolve or Premiere, so expect small differences in very saturated colours.\n"))?;
+"Lumagraft for CapCut\n\nCapCut has no plugin system, so the LUT has to be imported by hand, once, in the desktop app:\n\n1. Select the clip, open Adjustment > LUT, click Import and choose\n   {where_}.\n2. Double-click the LUT to apply it to the clip, and leave Intensity at 100.\n3. Leave CapCut's own log / colour-space conversion for the clip off, so the LUT sees the camera's log signal.\n\nLUT import is a CapCut desktop feature; the mobile and web versions may not offer it.\nCapCut applies LUTs at lower precision than Resolve or Premiere, so expect small differences in very saturated colours.\n"))?;
     }
     written.extend(extra);
     Ok(written)

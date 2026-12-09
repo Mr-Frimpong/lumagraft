@@ -29,6 +29,7 @@ function setBusy(on, text) {
 function slotEl(role) { return document.querySelector(`.slot[data-role="${role}"]`); }
 
 function renderSlot(role) {
+  $("btn-shots").disabled = !(state.clips.target && state.clips.target.presetId);
   const el = slotEl(role);
   const c = state.clips[role];
   const drop = el.querySelector(".drop");
@@ -145,6 +146,7 @@ function clearMatch() {
   $("viewer-empty").classList.remove("hidden");
   $("quality").innerHTML = '<div class="q-empty">Match quality appears here.</div>';
   $("btn-export").disabled = true;
+  $("btn-resolve").disabled = true;
   $("scrub").disabled = true;
   $("chk-weak").disabled = true;
   $("chk-weak").checked = false;
@@ -215,6 +217,7 @@ function renderMatch() {
     <ul class="q-reasons">${m.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
   $("btn-report").addEventListener("click", () => openDialog("Match report", `<pre>${esc(m.report)}</pre>`));
   $("btn-export").disabled = false;
+  $("btn-resolve").disabled = false;
   $("chk-weak").disabled = false;
   const t = state.clips.target;
   $("scrub").disabled = t.isImage || !(t.duration > 0);
@@ -273,9 +276,69 @@ $("btn-export").addEventListener("click", async () => {
   const name = ref.name.replace(/\.[^.]+$/, "");
   try {
     const files = await invoke("export_bundle", { dir, name, editors });
-    openDialog("Exported", `<p>${files.length} files written to <b>${esc(dir)}</b>. Each editor's folder has a short README with the steps.</p><ul class="files">${files.map((f) => `<li>${esc(f.replace(dir, "").replace(/^[\\/]/, ""))}</li>`).join("")}</ul>`);
+    const capcut = editors.includes("capcut")
+      ? `<div class="dlg-actions"><button class="primary" id="btn-capcut">Show the CapCut LUT</button></div><p class="export-note">In CapCut: select the clip, Adjustment &gt; LUT &gt; Import, choose that file. CapCut has no plugin system, so this one import is by hand.</p>`
+      : "";
+    openDialog("Exported", `<p>${files.length} files written to <b>${esc(dir)}</b>. Each editor's folder has a short README with the steps.</p>${capcut}<ul class="files">${files.map((f) => `<li>${esc(f.replace(dir, "").replace(/^[\\/]/, ""))}</li>`).join("")}</ul>`);
+    if (capcut) $("btn-capcut").addEventListener("click", async () => {
+      try { await invoke("reveal_capcut"); } catch (e) { toast(String(e), true); }
+    });
   } catch (e) { toast(String(e), true); }
 });
+
+// ---------- working inside the editors ----------
+
+const refName = () => (state.clips.reference ? state.clips.reference.name.replace(/\.[^.]+$/, "") : "Look");
+
+$("btn-resolve").addEventListener("click", async () => {
+  setBusy(true, "Sending to Resolve…");
+  try {
+    const msg = await invoke("apply_in_resolve", { name: refName() });
+    openDialog("DaVinci Resolve", `<pre>${esc(msg)}</pre><p class="export-note">Lumagraft adds a colour version called "Lumagraft" to each clip, so the clip's own grade stays in its first version. Select the clips in Resolve's timeline first; with none selected it uses the clip under the playhead.</p>`);
+  } catch (e) { toast(String(e), true); }
+  setBusy(false);
+});
+
+const shots = { list: [] };
+function renderShots(extra) {
+  const hero = state.clips.target;
+  openDialog("Match more shots", `
+    <p>Other shots are brought to the exposure and white balance of the Target clip <b>${esc(hero ? hero.name : "")}</b>${state.match ? ", and get the matched look as well" : ""}.</p>
+    <div class="dlg-actions">
+      <button class="ghost" id="sh-add">Add clips…</button>
+      <button class="ghost" id="sh-resolve">Get clips sent from Resolve</button>
+      <button class="ghost" id="sh-clear"${shots.list.length ? "" : " disabled"}>Clear</button>
+    </div>
+    <ul class="shot-list">${shots.list.map((p) => `<li><span>${esc(p.split(/[\\/]/).pop())}</span><span class="hint">${esc(p)}</span></li>`).join("") || '<li><span class="hint">No shots yet.</span></li>'}</ul>
+    <div class="dlg-actions"><button class="primary" id="sh-run"${shots.list.length ? "" : " disabled"}>Match ${shots.list.length || ""} shot${shots.list.length === 1 ? "" : "s"}…</button></div>
+    ${extra || ""}`);
+  $("sh-add").addEventListener("click", async () => {
+    const picked = await T.dialog.open({ multiple: true, title: "Choose the shots to match", filters: [{ name: "Video", extensions: ["mov", "mp4", "mxf", "m4v", "mkv", "avi", "mts"] }, { name: "All files", extensions: ["*"] }] });
+    for (const p of [].concat(picked || [])) { const path = typeof p === "string" ? p : p.path; if (!shots.list.includes(path)) shots.list.push(path); }
+    renderShots();
+  });
+  $("sh-resolve").addEventListener("click", async () => {
+    try {
+      for (const p of await invoke("resolve_clips")) if (!shots.list.includes(p) && (!hero || p !== hero.path)) shots.list.push(p);
+      renderShots();
+    } catch (e) { renderShots(`<p class="export-note">${esc(String(e))}</p>`); }
+  });
+  $("sh-clear").addEventListener("click", () => { shots.list = []; renderShots(); });
+  $("sh-run").addEventListener("click", async () => {
+    const dir = await T.dialog.open({ directory: true, title: "Choose a folder for the shot LUTs" });
+    if (!dir) return;
+    try {
+      const r = await invoke("match_shots", { shots: shots.list, dir });
+      renderShots(`<h3>Result</h3><pre>${esc(r.report)}</pre>
+        <div class="dlg-actions"><button class="primary" id="sh-apply">Apply all in Resolve</button></div>
+        <p class="export-note">Each shot's LUT is in ${esc(r.folder)}${r.withLook ? " (the _graded files include the look)" : ""}. For Premiere or CapCut, use those files as the clip's LUT.</p>`);
+      $("sh-apply").addEventListener("click", async () => {
+        try { openDialog("DaVinci Resolve", `<pre>${esc(await invoke("apply_shots_in_resolve"))}</pre>`); } catch (e) { toast(String(e), true); }
+      });
+    } catch (e) { toast(String(e), true); }
+  });
+}
+$("btn-shots").addEventListener("click", () => renderShots());
 
 $("btn-accuracy").addEventListener("click", async () => {
   openDialog("Verify accuracy", "<p>Measuring on built-in test footage with known answers. This takes about a minute and uses no internet.</p>");
