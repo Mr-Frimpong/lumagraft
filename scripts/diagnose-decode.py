@@ -24,3 +24,28 @@ for c in clips:
         if a and b:
             d = sum(abs(x - y) for x, y in zip(a, b)) / len(a) / 65535
             print(f"  {label}: mean |bundled - system| = {d:.5f}  (first pixel bundled {a[:3]} system {b[:3]})")
+
+# Lumagraft's own read: -ss before -i, full size, explicit matrix and range.
+print("\n== Lumagraft-style reads at t=0.25 compared with the image that was encoded")
+def read_ppm(path):
+    data = open(path, "rb").read()
+    parts = data.split(b"\n", 3)
+    w, h = map(int, parts[1].split())
+    px = parts[3]
+    return w, h, struct.unpack(f">{w*h*3}H", px[: w * h * 6])
+for c in clips:
+    if not os.path.exists(c + ".ppm") or not c.endswith((".mov", ".mp4")):
+        continue
+    w, h, truth = read_ppm(c + ".ppm")
+    vf = f"scale={w}:{h}:flags=area+accurate_rnd+full_chroma_int:in_color_matrix=bt709:in_range=tv:out_range=pc"
+    for name, ff in (("bundled", bundled_ffmpeg), ("system", "ffmpeg")):
+        for ss in (None, "0.250"):
+            cmd = [ff, "-v", "error", "-nostdin"] + (["-ss", ss] if ss else []) + ["-i", c, "-frames:v", "1", "-vf", vf, "-pix_fmt", "rgb48le", "-f", "rawvideo", "-"]
+            out = subprocess.run(cmd, capture_output=True)
+            n = len(out.stdout) // 2
+            if n < w * h * 3:
+                print(f"  {os.path.basename(c)} {name} ss={ss}: only {len(out.stdout)} bytes; {out.stderr.decode()[-300:]}")
+                continue
+            got = struct.unpack(f"<{w*h*3}H", out.stdout[: w * h * 6])
+            d = sum(abs(a - b) for a, b in zip(got, truth)) / len(truth) / 65535
+            print(f"  {os.path.basename(c)} {name} ss={ss}: bytes={len(out.stdout)} mean |decoded - encoded| = {d:.5f}")
