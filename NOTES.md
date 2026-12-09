@@ -2,7 +2,12 @@
 
 ## Questions waiting on you
 
-None.
+**2. Mac and Windows builds are blocked by GitHub billing (2026-12-09).** The
+build workflow (`.github/workflows/build.yml`) is ready, but GitHub refused to
+start it: "recent account payments have failed or your spending limit needs to
+be increased" (Settings > Billing & plans). Fix that, or say if you would rather
+make the repository public (Actions minutes are free for public repositories)
+or build the Mac version on your own Mac.
 
 *Answered 2026-12-09, question 1 (Premiere): you chose "LUT file plus helper
 panel". Done on `main`; see step 9 in the log and D30.*
@@ -72,6 +77,16 @@ development tool only. The app and the test suite do not need it.
    `.ccx` with `unzip -t`, the LUT folder paths and the copy. Not tested: the
    panel inside Premiere Pro. `integrations/premiere-uxp/README.md` lists the
    three things that can only be proven there and how to do the first run.
+
+9. **Mac, Windows and Linux builds** (set up, not yet run). GitHub builds and
+   tests on macOS Apple Silicon, macOS Intel, Windows and Linux, decodes the
+   test clips with the ffmpeg that ships in the app, and uploads `.dmg`,
+   `.msi` / `.exe` and `.AppImage` / `.deb` files. Start it by pushing main to
+   the `release-build` branch. Code fixes for Windows: no console window per
+   frame read; WebView2 bundled so installing needs no internet. Core and CLI
+   type-check for Windows from Linux. The first run did not start because of
+   GitHub billing (question 2). The apps are not signed by Apple or Microsoft
+   yet, so the first launch shows a warning (D31).
 
 ## Known gaps (not yet verified, stated plainly)
 

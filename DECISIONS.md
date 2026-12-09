@@ -173,3 +173,25 @@ D28. Choices made while finishing it:
   the one folder the user points it at.
 - The panel's logic takes Premiere's modules as arguments so it can be tested
   under Node. That test proves the logic, not Premiere, and the docs say so.
+
+**D31. Installers are built on GitHub's own Mac, Windows and Linux machines.**
+A Mac app cannot be built on Linux, and building on each real system also runs
+the tests there. Choices:
+- Runs on demand (push to `release-build`, a `v*` tag, or by hand), not on
+  every push, because macOS minutes cost ten times Linux minutes on a private
+  repository.
+- Separate Apple Silicon and Intel builds, rather than one universal app,
+  so each is tested on the chip it runs on.
+- FFmpeg is LGPL only (Lumagraft runs it as a separate program, so its own
+  licence is unaffected). On macOS it is built from the release tarball with
+  networking switched off and nothing from Homebrew linked in, checked with
+  `otool`; Windows and Linux use BtbN's LGPL builds. A GPL build fails the job.
+  The licence and source location ship next to the binaries.
+- Tests decode with that bundled ffmpeg, and a full ffmpeg is installed only to
+  make the H.264 test clips, so the test reads files the way users' machines will.
+- Windows installers embed WebView2 (about 130 MB larger) so installing needs
+  no internet, per the offline requirement.
+- macOS apps are ad-hoc signed and Windows installers unsigned. Real signing
+  needs an Apple Developer account and a Windows code-signing certificate,
+  both paid and in your name; until then macOS needs right-click > Open the
+  first time and Windows SmartScreen shows "More info > Run anyway".
