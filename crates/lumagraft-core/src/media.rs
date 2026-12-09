@@ -56,6 +56,20 @@ pub struct Tools {
     pub ffprobe: PathBuf,
 }
 
+/// A command for one of the bundled tools. On Windows it is started without a
+/// console window, which would otherwise flash up for every frame read by the app.
+pub fn tool_command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 impl Tools {
     /// Look beside the running executable first (bundled copies), then on the PATH.
     pub fn locate() -> Result<Tools, String> {
@@ -66,7 +80,9 @@ impl Tools {
                 return Some(PathBuf::from(p));
             }
             if let Some(d) = &exe_dir {
-                for sub in ["", "bin", "../Resources", "../Resources/bin", "resources", "resources/bin"] {
+                // "": beside the exe; Windows installers put resources in bin/; macOS in
+                // Contents/Resources/bin; Linux .deb/AppImage in ../lib/Lumagraft/bin.
+                for sub in ["", "bin", "../Resources", "../Resources/bin", "resources", "resources/bin", "../lib/Lumagraft/bin"] {
                     let c = d.join(sub).join(&file);
                     if c.is_file() {
                         return Some(c);
@@ -83,7 +99,7 @@ impl Tools {
 }
 
 pub fn probe(tools: &Tools, path: &Path) -> Result<ClipInfo, String> {
-    let out = Command::new(&tools.ffprobe)
+    let out = tool_command(&tools.ffprobe)
         .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
         .arg("stream=codec_name,width,height,pix_fmt,bits_per_raw_sample,r_frame_rate,nb_frames,duration,color_range,color_transfer,color_primaries,color_space:stream_tags:format=duration,format_name:format_tags")
         .args(["-of", "default=noprint_wrappers=1"])
@@ -305,7 +321,7 @@ pub fn read_frame(tools: &Tools, info: &ClipInfo, time: f64, width: usize, heigh
     } else {
         format!("scale={width}:{height}:flags=area+accurate_rnd+full_chroma_int:in_color_matrix={matrix}:in_range={in_range}:out_range=pc")
     };
-    let mut cmd = Command::new(&tools.ffmpeg);
+    let mut cmd = tool_command(&tools.ffmpeg);
     cmd.args(["-v", "error", "-nostdin"]);
     if !info.is_image && time > 0.0 {
         cmd.args(["-ss", &format!("{time:.3}")]);

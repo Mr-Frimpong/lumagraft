@@ -241,7 +241,7 @@ fn cmd_demo(args: &[String]) -> Result<(), String> {
         media::write_ppm(&ppm, w, h, px).map_err(|e| e.to_string())?;
         if let Some(t) = &tools {
             let mov = dir.join(format!("{name}.mov"));
-            let ok = std::process::Command::new(&t.ffmpeg)
+            let ok = media::tool_command(&t.ffmpeg)
                 .args(["-v", "error", "-y", "-nostdin", "-loop", "1", "-framerate", "24", "-i"])
                 .arg(&ppm)
                 .args(["-t", "2", "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"])

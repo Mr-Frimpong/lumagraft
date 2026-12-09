@@ -25,10 +25,28 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico", "icons/icon.png"],
-    "resources": { "resources/bin/": "bin/" },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "resources": {
+      "resources/bin/": "bin/"
+    },
     "category": "Video",
     "shortDescription": "Copy a colour grade from one clip to another",
-    "longDescription": "Lumagraft copies the colour grade of a reference clip onto your own footage and exports it for DaVinci Resolve, Premiere Pro and CapCut. It runs entirely on your computer."
+    "longDescription": "Lumagraft copies the colour grade of a reference clip onto your own footage and exports it for DaVinci Resolve, Premiere Pro and CapCut. It runs entirely on your computer.",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      }
+    }
   }
 }

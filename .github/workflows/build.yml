@@ -1,0 +1,119 @@
+# Builds and tests Lumagraft on real macOS (Apple Silicon and Intel), Windows
+# and Linux machines, and uploads the installers as run artifacts.
+# Runs when a version tag (v*) is pushed, or by hand from the Actions tab.
+# Not on every push: macOS minutes are expensive on private repositories.
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  FFMPEG_VERSION: "8.0.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: macos-apple-silicon }
+          - { os: macos-15-intel, name: macos-intel }
+          - { os: windows-latest, name: windows-x64 }
+          - { os: ubuntu-22.04, name: linux-x64 }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            app/src-tauri -> target
+
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+
+      - name: Cache the macOS ffmpeg build
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-cache
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-${{ matrix.os }}-v1
+
+      - name: Bundled ffmpeg (LGPL)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FFMPEG_CACHE: ${{ runner.temp }}/ffmpeg-cache
+        run: scripts/fetch-ffmpeg.sh
+
+      # A full (GPL) ffmpeg only to ENCODE the test clips, with H.264 among them.
+      # Lumagraft itself decodes them with the bundled LGPL copy, as it will on users' machines.
+      - name: ffmpeg for making test clips
+        run: |
+          case "$RUNNER_OS" in
+            macOS) brew install ffmpeg ;;
+            Windows) choco install ffmpeg -y --no-progress ;;
+            Linux) sudo apt-get install -y ffmpeg ;;
+          esac
+
+      - name: Tests (decoding with the bundled ffmpeg)
+        run: |
+          bin="$PWD/app/src-tauri/resources/bin"
+          ext=""; [ "$RUNNER_OS" = Windows ] && ext=".exe"
+          export LUMAGRAFT_FFMPEG="$bin/ffmpeg$ext" LUMAGRAFT_FFPROBE="$bin/ffprobe$ext"
+          cargo test --workspace -- --nocapture 2>&1 | tee test-output.txt
+          cargo run -q -p lumagraft-cli -- selftest | tee -a test-output.txt
+
+      - name: App tests
+        working-directory: app/src-tauri
+        run: cargo test
+
+      - name: Build the app
+        working-directory: app/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Check the bundled ffmpeg inside the installed layout
+        run: |
+          case "$RUNNER_OS" in
+            macOS)
+              app="$(ls -d app/src-tauri/target/release/bundle/macos/*.app | head -1)"
+              "$app/Contents/Resources/bin/ffprobe" -hide_banner -version | head -1
+              codesign --verify --deep --verbose=1 "$app" || true
+              ;;
+            Windows) app/src-tauri/target/release/bin/ffprobe.exe -hide_banner -version | head -1 ;;
+            Linux) app/src-tauri/target/release/bin/ffprobe -hide_banner -version | head -1 ;;
+          esac
+
+      - name: Collect files
+        run: |
+          mkdir -p dist
+          b=app/src-tauri/target/release/bundle
+          cargo build -q --release -p lumagraft-cli
+          case "$RUNNER_OS" in
+            macOS) cp $b/dmg/*.dmg dist/ ; cp target/release/lumagraft "dist/lumagraft-cli-${{ matrix.name }}" ;;
+            Windows) cp $b/msi/*.msi $b/nsis/*.exe dist/ ; cp target/release/lumagraft.exe "dist/lumagraft-cli-${{ matrix.name }}.exe" ;;
+            Linux) cp $b/appimage/*.AppImage $b/deb/*.deb dist/ ; cp target/release/lumagraft "dist/lumagraft-cli-${{ matrix.name }}" ;;
+          esac
+          cp test-output.txt "dist/test-output-${{ matrix.name }}.txt"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumagraft-${{ matrix.name }}
+          path: dist/
+          if-no-files-found: error
