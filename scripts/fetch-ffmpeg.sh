@@ -5,7 +5,7 @@
 #   Windows, Linux: BtbN/FFmpeg-Builds LGPL release builds
 # Used by .github/workflows/build.yml. Needs the internet; the app it feeds does not.
 set -euo pipefail
-FFMPEG_VERSION="${FFMPEG_VERSION:-8.0.1}"
+FFMPEG_VERSION="${FFMPEG_VERSION:-9.1}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/app/src-tauri/resources/bin"
 work="${RUNNER_TEMP:-/tmp}/ffmpeg-work"

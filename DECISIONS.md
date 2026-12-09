@@ -207,3 +207,9 @@ Seven alternatives were measured on the same clip; asking for planar gbrp16le
 instead was the most accurate on both versions (0.0038) and keeps the area
 filter used for downscaling. `scripts/diagnose-decode.py` runs in CI whenever
 the tests fail, so a future FFmpeg change shows up the same way.
+
+**D33. The Mac build uses FFmpeg 9.1, the same release as the Windows and Linux
+builds.** With 9.1 (BtbN, Linux) the end-to-end test gave mean ΔE 0.13 (ProRes)
+and 0.20 (H.264); with 8.0.1 built on the Mac it gave 0.47 and 1.20 even after
+D32, although single-frame reads matched. Rather than chase a second 8.0
+difference, every platform now ships the same FFmpeg release.
