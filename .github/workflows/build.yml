@@ -1,12 +1,14 @@
 # Builds and tests Lumagraft on real macOS (Apple Silicon and Intel), Windows
 # and Linux machines, and uploads the installers as run artifacts.
-# Runs when a version tag (v*) is pushed, or by hand from the Actions tab.
+# Runs when the `release-build` branch or a version tag (v*) is pushed, or by
+# hand from the Actions tab. To build the current main: push main to release-build.
 # Not on every push: macOS minutes are expensive on private repositories.
 name: build
 
 on:
   workflow_dispatch:
   push:
+    branches: ["release-build"]
     tags: ["v*"]
 
 permissions:
