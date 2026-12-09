@@ -26,3 +26,12 @@ development tool only. The app and the test suite do not need it.
    0.4.7) to 2e-6, against the mid-grey and black code values stated in each white
    paper, and for round trip, monotonicity and continuity. CIE Lab and ΔE2000 are
    checked against Sharma's published test pairs.
+
+2. **Grade recovery from before/after frames** (done, 5 tests pass). Known looks
+   are applied to synthetic S-Log3 footage, recovered, then applied to different
+   footage from nine other cameras through the exported 65-point `.cube`.
+   Measured ΔE2000: mean 0.06 to 0.15, 99th percentile 0.28 to 0.55, against
+   thresholds of 1.0 and 2.0. ColorChecker patches at three exposures: mean
+   0.05 to 0.08, worst patch 0.31. A noisy 8-bit reference still gives mean 0.15.
+   The single worst pixel can reach ΔE 18 for colours far outside anything the
+   reference contained; the coverage figure exists to flag those.

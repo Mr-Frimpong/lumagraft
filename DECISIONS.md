@@ -35,3 +35,31 @@ transforms use.
 **D7. Python and colour-science are used only to generate test references.**
 An independent implementation is the best available check that a formula was
 transcribed correctly. It is not shipped and not needed to run the tests.
+
+**D8. The look lives in ACEScct / AP1, apart from any camera conversion.** Each
+clip is decoded with its own manufacturer formula into scene-linear AP1, and the
+look is fitted from there to the display. Re-targeting the same look to another
+camera only swaps the decode step. A `.cube` has to contain both steps because
+the format allows nothing else, so Lumagraft generates one per target camera
+from the separate parts.
+
+**D9. The look is "matrix + tone curves" plus a 3D LUT correction.** A plain
+smoothed 3D LUT gave mean ΔE 0.44 but a 99th percentile near 5, because
+smoothing flattened the highlight shoulder where pixels are sparse. Fitting a
+matrix and per-channel curves first, then a 33-point LUT on what is left,
+brought the 99th percentile to about 0.4. It also means colours the reference
+never contained fall back to a sensible tone curve.
+
+**D10. Two matching modes, reported separately.** "Paired" uses the reference
+before and after grading and recovers the grade pixel by pixel; this is the mode
+that meets the D2 thresholds. "Reference only" has just the graded image and
+estimates the look statistically; it cannot meet the same thresholds, and its
+measured error is published separately instead of being blended in.
+
+**D11. One pixel in ten is held out of every fit** and used to report the fit's
+own ΔE. The tests check that this self-reported number matches the true error,
+so the confidence figure shown to the user is not self-flattering.
+
+**D12. Robust re-weighting never distrusts a pixel that is within about one
+8-bit code value.** Without that floor, perfectly clean references had 10 % of
+their pixels flagged as inconsistent.

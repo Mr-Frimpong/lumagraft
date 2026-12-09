@@ -1,0 +1,177 @@
+//! Estimating a look and re-targeting it.
+//!
+//! A [`LookModel`] is a 3D LUT from the working space (ACEScct / AP1) to a
+//! display signal. It contains only the creative look and display rendering,
+//! never a camera's own log conversion; [`LookModel::bake`] composes it with a
+//! specific camera's conversion when a `.cube` for that camera is needed.
+
+use crate::colorspace::{ColorSpace, LabConverter, WorkingConverter};
+use crate::baseline::Baseline;
+use crate::fit::{fit_lut, FitOptions, FitResult, Sample};
+use crate::lab::{de_stats, delta_e_2000, DeStats};
+use crate::lut::Lut3D;
+use crate::math::Vec3;
+
+#[derive(Clone, Debug)]
+pub struct LookModel {
+    /// Matrix + tone curves that capture the bulk of the look.
+    pub baseline: Baseline,
+    /// 3D correction on top of the baseline (working space in, display delta out).
+    pub lut: Lut3D,
+    pub display: ColorSpace,
+    /// Sample weight that reached each lattice node while fitting.
+    pub support: Vec<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MatchMode {
+    /// Reference before + after frames: the grade is recovered pixel by pixel.
+    Paired,
+    /// Only the graded reference: the look is estimated statistically.
+    ReferenceOnly,
+}
+
+#[derive(Clone, Debug)]
+pub struct FitReport {
+    pub mode: MatchMode,
+    /// ΔE2000 of the fitted look on reference pixels held out of the fit.
+    pub holdout: DeStats,
+    /// Share of held-out pixels with ΔE2000 above 2 (visible error).
+    pub visible_fraction: f64,
+    /// Share of the look's lattice that had sample support.
+    pub lattice_coverage: f64,
+    /// Share of pixels the robust fit distrusted (same input colour, different output):
+    /// a sign of local corrections, grain, sharpening or heavy compression.
+    pub inconsistent_fraction: f64,
+    pub samples_used: usize,
+    pub notes: Vec<String>,
+}
+
+impl LookModel {
+    #[inline]
+    pub fn apply_working(&self, w: Vec3) -> Vec3 {
+        let b = self.baseline.eval(w);
+        let d = self.lut.apply(w);
+        let o = [b[0] + d[0], b[1] + d[1], b[2] + d[2]];
+        [o[0].clamp(0.0, 1.0), o[1].clamp(0.0, 1.0), o[2].clamp(0.0, 1.0)]
+    }
+
+    /// Clip signal (in `conv`'s space) -> graded display signal.
+    #[inline]
+    pub fn apply_clip(&self, conv: &WorkingConverter, rgb: Vec3, gains: Vec3) -> Vec3 {
+        self.apply_working(conv.to_working(rgb, gains))
+    }
+
+    /// Compose with a camera's conversion into one LUT: camera signal -> display signal.
+    pub fn bake(&self, target: ColorSpace, gains: Vec3, size: usize) -> Lut3D {
+        let conv = WorkingConverter::new(target);
+        let mut lut = Lut3D::from_fn(size, |p| self.apply_clip(&conv, p, gains));
+        lut.title = format!("Lumagraft: {} to {}", target.label(), self.display.label());
+        lut
+    }
+
+    /// Fraction of a clip's pixels that fall where the look had sample support.
+    pub fn coverage_of(&self, conv: &WorkingConverter, pixels: &[Vec3], gains: Vec3) -> f64 {
+        if pixels.is_empty() {
+            return 0.0;
+        }
+        let n = self.lut.size;
+        let m = (n - 1) as f64;
+        let thr = self.support_threshold();
+        let mut hit = 0usize;
+        for p in pixels {
+            let w = conv.to_working(*p, gains);
+            let (idx, t) = crate::lut::tetra_weights([w[0] * m, w[1] * m, w[2] * m], n);
+            let s: f64 = (0..4).map(|k| t[k] * (self.support[idx[k]] > thr) as u8 as f64).sum();
+            if s > 0.5 {
+                hit += 1;
+            }
+        }
+        hit as f64 / pixels.len() as f64
+    }
+
+    pub fn support_threshold(&self) -> f32 {
+        let total: f32 = self.support.iter().sum();
+        total * 2e-6
+    }
+}
+
+/// Fit baseline + residual LUT to samples (x in working space, y display signal).
+pub fn fit_model(samples: &[Sample], display: ColorSpace, opt: &FitOptions) -> (LookModel, FitResult) {
+    let baseline = Baseline::fit(samples);
+    let resid: Vec<Sample> = samples
+        .iter()
+        .map(|s| {
+            let b = baseline.eval(s.x);
+            Sample { x: s.x, y: [s.y[0] - b[0], s.y[1] - b[1], s.y[2] - b[2]], w: s.w }
+        })
+        .collect();
+    let res = fit_lut(&resid, opt);
+    (LookModel { baseline, lut: res.lut.clone(), display, support: res.support.clone() }, res)
+}
+
+/// Is this signal value at (or within a code value of) the edge of its range?
+fn clipped(v: Vec3) -> bool {
+    v.iter().any(|c| *c <= 0.002 || *c >= 0.998)
+}
+
+/// Recover a look from matching reference frames: `src` is the ungraded reference
+/// (camera signal), `graded` is the same pixels after grading (display signal).
+pub fn fit_paired(
+    src: &[Vec3],
+    src_space: ColorSpace,
+    graded: &[Vec3],
+    display: ColorSpace,
+    opt: &FitOptions,
+) -> (LookModel, FitReport) {
+    assert_eq!(src.len(), graded.len(), "paired fit needs the same number of pixels in both frames");
+    let conv = WorkingConverter::new(src_space);
+    let mut fit_s = Vec::with_capacity(src.len());
+    let mut hold = Vec::new();
+    for (i, (s, g)) in src.iter().zip(graded).enumerate() {
+        if clipped(*s) {
+            continue; // a clipped sensor value no longer says what the scene colour was
+        }
+        let w = if clipped(*g) { 0.25 } else { 1.0 };
+        let sample = Sample { x: conv.to_working(*s, [1.0; 3]), y: *g, w };
+        // Every 10th pixel (hashed, so not a spatial pattern) is held out to measure the fit.
+        if (i as u64).wrapping_mul(0x9E3779B97F4A7C15) >> 60 == 0 && w == 1.0 {
+            hold.push(sample);
+        } else {
+            fit_s.push(sample);
+        }
+    }
+    let (model, res) = fit_model(&fit_s, display, opt);
+    let labc = LabConverter::new(display);
+    let des: Vec<f64> = hold.iter().map(|s| delta_e_2000(labc.lab(model.apply_working(s.x)), labc.lab(s.y))).collect();
+    let visible = des.iter().filter(|d| **d > 2.0).count() as f64 / des.len().max(1) as f64;
+    let inconsistent = res.robust_weights.iter().filter(|w| **w < 0.5).count() as f64 / res.robust_weights.len().max(1) as f64;
+    let thr = model.support_threshold();
+    let coverage = model.support.iter().filter(|s| **s > thr).count() as f64 / model.support.len() as f64;
+    let holdout = de_stats(des);
+    let mut notes = Vec::new();
+    if fit_s.len() < 2000 {
+        notes.push("Very few usable pixels; use larger or more frames.".to_string());
+    }
+    if inconsistent > 0.10 {
+        notes.push("The same input colour maps to different outputs in more than 10 % of pixels. The reference grade probably contains local corrections (windows, masks, qualifiers with spatial blur), heavy grain or sharpening. Those cannot be reproduced by a LUT.".to_string());
+    }
+    (
+        model,
+        FitReport {
+            mode: MatchMode::Paired,
+            holdout,
+            visible_fraction: visible,
+            lattice_coverage: coverage,
+            inconsistent_fraction: inconsistent,
+            samples_used: fit_s.len(),
+            notes,
+        },
+    )
+}
+
+/// Colour difference between two sets of display pixels.
+pub fn compare_display(a: &[Vec3], b: &[Vec3], display: ColorSpace) -> DeStats {
+    let labc = LabConverter::new(display);
+    de_stats(a.iter().zip(b).map(|(x, y)| delta_e_2000(labc.lab(*x), labc.lab(*y))).collect())
+}
