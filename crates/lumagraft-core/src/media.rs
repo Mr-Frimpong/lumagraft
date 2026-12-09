@@ -326,20 +326,24 @@ pub fn read_frame(tools: &Tools, info: &ClipInfo, time: f64, width: usize, heigh
     if !info.is_image && time > 0.0 {
         cmd.args(["-ss", &format!("{time:.3}")]);
     }
-    cmd.arg("-i").arg(&info.path).args(["-frames:v", "1", "-vf", &scale, "-pix_fmt", "rgb48le", "-f", "rawvideo", "-"]);
+    // Planar gbrp16le, not packed rgb48le: FFmpeg 8.0's packed rgb48 path with
+    // area + full_chroma_int + accurate_rnd at the native size turns 8-bit 4:2:0
+    // (most H.264/HEVC) into wrong colours (mean error 0.21 against 0.004).
+    // The planar path is correct in FFmpeg 6.1 to 8.0 (see DECISIONS.md D32).
+    cmd.arg("-i").arg(&info.path).args(["-frames:v", "1", "-vf", &scale, "-pix_fmt", "gbrp16le", "-f", "rawvideo", "-"]);
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("could not run ffmpeg: {e}"))?;
     let need = width * height * 6;
     if !out.status.success() || out.stdout.len() < need {
         return Err(format!("could not decode a frame from {}: {}", info.path.display(), String::from_utf8_lossy(&out.stderr).trim()));
     }
     let d = &out.stdout;
-    let pixels = (0..width * height)
-        .map(|i| {
-            let o = i * 6;
-            let v = |k: usize| u16::from_le_bytes([d[o + k], d[o + k + 1]]) as f64 / 65535.0;
-            [v(0), v(2), v(4)]
-        })
-        .collect();
+    let n = width * height;
+    // Planes in G, B, R order.
+    let v = |plane: usize, i: usize| {
+        let o = (plane * n + i) * 2;
+        u16::from_le_bytes([d[o], d[o + 1]]) as f64 / 65535.0
+    };
+    let pixels = (0..n).map(|i| [v(2, i), v(0, i), v(1, i)]).collect();
     Ok(Frame { width, height, pixels })
 }
 

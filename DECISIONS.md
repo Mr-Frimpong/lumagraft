@@ -195,3 +195,15 @@ the tests there. Choices:
   needs an Apple Developer account and a Windows code-signing certificate,
   both paid and in your name; until then macOS needs right-click > Open the
   first time and Windows SmartScreen shows "More info > Run anyway".
+
+**D32. Frames are read from ffmpeg as planar 16-bit RGB (gbrp16le).** The first
+builds on GitHub failed the 8-bit H.264 accuracy test on all four systems
+(exported LUT off by mean ΔE 34) while it passed here. Cause, found by comparing
+decodes with the encoded image in CI: FFmpeg 8.0, which ships in the app and is
+also what Homebrew and Chocolatey install, converts 8-bit 4:2:0 to packed
+rgb48le wrongly when the scale filter uses area + full_chroma_int +
+accurate_rnd at the native size (mean error 0.21 against 0.004 with FFmpeg 6.1).
+Seven alternatives were measured on the same clip; asking for planar gbrp16le
+instead was the most accurate on both versions (0.0038) and keeps the area
+filter used for downscaling. `scripts/diagnose-decode.py` runs in CI whenever
+the tests fail, so a future FFmpeg change shows up the same way.
