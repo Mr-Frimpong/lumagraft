@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/lumagraft-core", "crates/lumagraft-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+[profile.dev]
+opt-level = 2

@@ -1,0 +1,6 @@
+[package]
+name = "lumagraft-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
