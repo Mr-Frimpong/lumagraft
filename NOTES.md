@@ -90,6 +90,37 @@ development tool only. The app and the test suite do not need it.
    are built and tested on those systems but nobody has yet installed one and
    used the app on a real Mac or Windows PC.
 
+**Plan change, 2026-12-09 (your message: "do exactly what these people are
+doing combined into our app. I want it to work directly with the editing
+softwares").** Steps 10 to 14 add what Colourlab AI, Color.io, Baskl, Resolve
+Shot Match and Premiere Color Match do, written from scratch (D34).
+
+10. **Still-image reference** (done). A PNG or JPG works as the graded
+    reference, like Color.io. It is an estimate (end-to-end test: mean ΔE 4.1,
+    limit 6), because a single still has no "before" to learn from.
+11. **Shot-to-shot matching** (done, 3 core tests + 1 end-to-end). Other shots
+    are brought to the hero shot's exposure and white balance, then get the
+    look. Same framing, other camera / exposure / light: mean ΔE 0.25 to 0.37,
+    p99 under 1.3. Different angle: mean 1.18, p99 2.2 (D35). CLI:
+    `lumagraft shots`.
+12. **Resolve, directly** (done, verified live in your Resolve Studio 21.2).
+    "Apply in Resolve" puts the grade on the selected timeline clips as a new
+    colour version called "Lumagraft", so the original grade stays in version 1.
+    "Send Clips to Lumagraft" in Resolve's Workspace > Scripts sends the shot
+    list back. If Resolve refuses outside scripts, the same action waits under
+    Workspace > Scripts > Lumagraft - Apply Grade (D36).
+13. **Premiere, as far as its API allows** (done, tested with stand-ins only).
+    Premiere sets an Input LUT only by an internal ID, never by file. So the
+    panel learns the ID from one clip you set by hand and applies it to all
+    selected clips in one undo step (D37).
+14. **CapCut** (done). No plugin API and undocumented, partly encrypted project
+    files, so Lumagraft does not touch CapCut's data. It keeps the LUT in
+    `~/Movies/Lumagraft LUTs` (Mac) or `Videos\Lumagraft LUTs` (Windows) and
+    opens Finder/Explorer on it; the Import click stays manual (D38).
+15. **App screen** (done, screenshot checked on Linux). New buttons: Apply in
+    Resolve, Match more shots (add files or get clips from Resolve, then apply
+    all in Resolve), Show the CapCut LUT after export.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,
@@ -97,11 +128,14 @@ development tool only. The app and the test suite do not need it.
   tag names and tested only with file names and standard tags.
 - The DCTL has been compiled as C and checked numerically, but not yet loaded
   in Resolve. The PowerGrade script has not been run in Resolve.
-- Your DaVinci Resolve was not running when I checked, so nothing was tested in
-  it. I confirmed the script's API calls against Resolve 21.2's scripting
-  reference (LUTs are set on the clip's node graph), but it has not been run.
+- The Resolve bridge (step 12) was run in your Resolve Studio 21.2 on a test
+  project. Resolve on Windows and the free Resolve were not tried; free
+  Resolve does not allow outside scripts, so there the menu entry is the route.
 - Renders have not been compared across Resolve, Premiere and CapCut.
-- The Premiere panel has not been loaded in Premiere Pro (see step 8).
+- The Premiere panel has not been loaded in Premiere Pro (steps 8 and 13).
+  Whether `createSetInputLUTIDAction` accepts an ID read from another clip is
+  the main unknown.
+- CapCut was not tested; its menu names come from public guides.
 - No one has installed and clicked through the Mac or Windows app yet (step 9).
 - CapCut LUT import is a desktop feature; the mobile and web apps may not offer it.
 - HDR (PQ, HLG) and RAW formats (BRAW, R3D, ARRIRAW) are not supported.

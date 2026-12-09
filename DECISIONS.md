@@ -213,3 +213,33 @@ builds.** With 9.1 (BtbN, Linux) the end-to-end test gave mean ΔE 0.13 (ProRes)
 and 0.20 (H.264); with 8.0.1 built on the Mac it gave 0.47 and 1.20 even after
 D32, although single-frame reads matched. Rather than chase a second 8.0
 difference, every platform now ships the same FFmpeg release.
+
+**D34. The plan now includes working inside the editors and shot matching.**
+Asked for by you on 2026-12-09. Features are modelled on what those products
+do, not how: no code, names or look copied. Everything stays offline.
+
+**D35. Shot matching changes only exposure and white balance.** A scene-linear
+gain per channel is what a change of exposure or light does to a sensor, so it
+transfers across cameras without inventing colour. Contrast and creative colour
+come from the look match. Different angles see different colours, so the
+report says to expect about ΔE 1 to 2 there, and gains at their limits are
+flagged per shot.
+
+**D36. Resolve is driven through its own Python, with a menu fallback.**
+Resolve 21 ships ResolvePython, which can reach a running Resolve when
+External scripting is set to Local. SetLUT only takes LUTs inside Resolve's
+LUT folder, so the bridge copies them to `LUT/Lumagraft` first. Grades go into
+a new local version, so nothing is overwritten. The same script is installed
+under Workspace > Scripts for setups where outside scripts are off.
+
+**D37. Premiere: learn the Input LUT ID once, then apply it.** UXP has no call
+that maps a .cube file to an LUT ID, and Lumetri's Input LUT parameter takes an
+undocumented number. Reading the ID from a clip the person set by hand is the
+only documented route. It sets the source clip's Input LUT, so all uses of that
+clip get it.
+
+**D38. CapCut: no edits to CapCut's files.** Recent CapCut versions encrypt
+project drafts, and its LUT storage is undocumented; writing to them could
+damage a project and cannot be tested here. Lumagraft keeps the LUT in a fixed
+folder and opens it in Finder or Explorer.
+

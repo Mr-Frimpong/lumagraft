@@ -47,17 +47,27 @@ They are not yet signed by Apple or Microsoft. The first time:
   Privacy & Security and click Open Anyway next to Lumagraft.
 - **Windows**: on the SmartScreen warning, click More info > Run anyway.
 
-## What each editor gets
+## What it does
 
-- **DaVinci Resolve**: a script that makes Resolve save a PowerGrade (`.drx`),
-  a DCTL that keeps the camera conversion separate from the look (with exposure
-  and white balance sliders), and a plain `.cube`.
-- **Premiere Pro**: a `.cube` that Lumagraft installs into Premiere's Input LUT
-  list, plus a small helper panel that adds Lumetri Color to the selected
-  clips. You choose the LUT under Lumetri > Input LUT yourself: Premiere gives
-  plugins no way to do that click. The panel is not yet tested inside Premiere.
-- **CapCut**: a `.cube` to import by hand. CapCut has no plugin system, so
-  there is no way to load it for you.
+- **Match a look**: from a graded clip, or from a single still or photo (an
+  estimate). Add the same clip before grading and the match is exact.
+- **Match shots to each other**: bring other shots to the hero shot's exposure
+  and white balance, then give them all the look ("Match more shots").
+
+## Working in each editor
+
+- **DaVinci Resolve**: "Apply in Resolve" puts the grade on the clips selected
+  in the timeline, as a new colour version called "Lumagraft". In Resolve,
+  Workspace > Scripts > "Lumagraft - Send Clips to Lumagraft" sends the shots
+  to match. Needs Preferences > System > General > External scripting: Local
+  (Resolve Studio); otherwise Workspace > Scripts > "Lumagraft - Apply Grade"
+  does the same. Exports also include a PowerGrade script, a DCTL and a `.cube`.
+- **Premiere Pro**: a `.cube` that Lumagraft installs into Premiere's LUT list,
+  plus a helper panel. Set the LUT by hand on one clip, click Learn, then Apply
+  puts it on every selected clip. Premiere's plugin API cannot pick a LUT by
+  file, which is why the first clip is by hand. Not yet tested inside Premiere.
+- **CapCut**: no plugin system. Lumagraft keeps the `.cube` in a fixed
+  "Lumagraft LUTs" folder and opens it for you; you click Import in CapCut once.
 
 ## Supported formats
 
