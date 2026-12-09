@@ -4,6 +4,7 @@
 pub mod accuracy;
 pub mod baseline;
 pub mod colorspace;
+pub mod editors;
 pub mod export;
 pub mod fit;
 pub mod gamut;

@@ -1,0 +1,164 @@
+//! Talking to the editors directly. Everything here is local: files in the
+//! user's own folders and the editors' own scripting runtimes. No network.
+
+pub mod resolve {
+    //! DaVinci Resolve. Lumagraft writes a job (which LUT goes on which clip),
+    //! then runs the bridge script with Resolve's own Python (21.1+), which puts
+    //! each LUT on its clip in a new colour version. If Resolve does not accept
+    //! outside scripts, the same script is in Workspace > Scripts > Utility.
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    pub const BRIDGE_PY: &str = include_str!("../../../integrations/resolve/lumagraft_bridge.py");
+    pub const MENU_APPLY: &str = "Lumagraft - Apply Grade.py";
+    pub const MENU_SEND: &str = "Lumagraft - Send Clips to Lumagraft.py";
+
+    fn env_path(k: &str) -> Option<PathBuf> {
+        std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from)
+    }
+
+    /// Where jobs, results and clip lists are exchanged (same rule as the script).
+    pub fn bridge_dir() -> PathBuf {
+        if let Some(p) = env_path("LUMAGRAFT_BRIDGE_DIR") {
+            return p;
+        }
+        let base = match std::env::consts::OS {
+            "macos" => env_path("HOME").unwrap_or_default().join("Library").join("Application Support"),
+            "windows" => env_path("APPDATA").or_else(|| env_path("USERPROFILE")).unwrap_or_default(),
+            _ => env_path("XDG_DATA_HOME").unwrap_or_else(|| env_path("HOME").unwrap_or_default().join(".local").join("share")),
+        };
+        base.join("Lumagraft").join("resolve-bridge")
+    }
+
+    /// The per-user Scripts/Utility folder Resolve lists under Workspace > Scripts.
+    pub fn scripts_dir() -> Option<PathBuf> {
+        if let Some(p) = env_path("LUMAGRAFT_RESOLVE_SCRIPTS") {
+            return Some(p);
+        }
+        let base = match std::env::consts::OS {
+            "macos" => env_path("HOME")?.join("Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts"),
+            "windows" => env_path("APPDATA")?.join("Blackmagic Design").join("DaVinci Resolve").join("Support").join("Fusion").join("Scripts"),
+            _ => env_path("HOME")?.join(".local/share/DaVinciResolve/Fusion/Scripts"),
+        };
+        Some(base.join("Utility"))
+    }
+
+    /// Resolve's own Python (Resolve 21.1 and later).
+    pub fn resolve_python() -> Option<PathBuf> {
+        if let Some(p) = env_path("LUMAGRAFT_RESOLVE_PYTHON") {
+            return Some(p);
+        }
+        let candidates: &[&str] = match std::env::consts::OS {
+            "macos" => &["/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Applications/ResolvePython"],
+            "windows" => &["C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\ResolvePython\\ResolvePython.exe"],
+            _ => &["/opt/resolve/bin/ResolvePython"],
+        };
+        candidates.iter().map(PathBuf::from).find(|p| p.is_file())
+    }
+
+    /// Put the two menu entries into Resolve's Scripts menu. Returns their paths.
+    pub fn install_menu_scripts() -> io::Result<Vec<PathBuf>> {
+        let dir = scripts_dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))?;
+        std::fs::create_dir_all(&dir)?;
+        let mut out = Vec::new();
+        for (name, mode) in [(MENU_APPLY, "apply"), (MENU_SEND, "send")] {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("LUMAGRAFT_MENU_MODE = \"{mode}\"\n{BRIDGE_PY}"))?;
+            out.push(p);
+        }
+        Ok(out)
+    }
+
+    /// One LUT for one clip (`clip` = media file path), or for the selected clips (`None`).
+    pub struct Rule<'a> {
+        pub clip: Option<&'a Path>,
+        pub lut: &'a Path,
+    }
+
+    fn abs(p: &Path) -> String {
+        std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).display().to_string()
+    }
+
+    /// Write the job the bridge reads. Returns its path.
+    pub fn write_job(rules: &[Rule]) -> io::Result<PathBuf> {
+        let dir = bridge_dir();
+        std::fs::create_dir_all(&dir)?;
+        let mut s = String::from("# Lumagraft job: media path (or * for the selected clips), LUT path\n");
+        for r in rules {
+            let clip = r.clip.map(abs).unwrap_or_else(|| "*".to_string());
+            if clip.contains('\t') || clip.contains('\n') {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "file names with tabs or line breaks are not supported"));
+            }
+            s.push_str(&format!("{clip}\t{}\n", abs(r.lut)));
+        }
+        let p = dir.join("job.tsv");
+        std::fs::write(&p, s)?;
+        let _ = std::fs::remove_file(dir.join("result.txt"));
+        Ok(p)
+    }
+
+    /// Job rules from a shot-match folder's `shots.tsv`: the graded LUT when there
+    /// is one, else the balance LUT.
+    pub fn rules_from_shots(manifest: &str) -> Vec<(PathBuf, PathBuf)> {
+        manifest
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .filter_map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                let lut = f.get(2).filter(|s| !s.is_empty()).or(f.get(1))?;
+                Some((PathBuf::from(f[0]), PathBuf::from(lut)))
+            })
+            .collect()
+    }
+
+    pub enum Applied {
+        /// Resolve applied it; the bridge's report.
+        Done(String),
+        /// Could not reach Resolve from outside; the menu entry will do it.
+        UseMenu(String),
+    }
+
+    /// Install the menu scripts, write the job, then try to apply it at once
+    /// through Resolve's Python. Falls back to the menu entry.
+    pub fn apply(rules: &[Rule]) -> io::Result<Applied> {
+        let menu = install_menu_scripts();
+        let job = write_job(rules)?;
+        let how_menu = || {
+            let where_ = match &menu {
+                Ok(_) => "Workspace > Scripts > Lumagraft - Apply Grade".to_string(),
+                Err(e) => format!("the Lumagraft script (could not install it: {e})"),
+            };
+            format!("In Resolve, open the timeline and choose {where_}.")
+        };
+        let Some(py) = resolve_python() else {
+            return Ok(Applied::UseMenu(how_menu()));
+        };
+        let script = bridge_dir().join("lumagraft_bridge.py");
+        std::fs::write(&script, BRIDGE_PY)?;
+        let out = crate::media::tool_command(&py).arg(&script).arg(&job).stdin(std::process::Stdio::null()).output();
+        let report = std::fs::read_to_string(bridge_dir().join("result.txt")).ok();
+        match (out, report) {
+            (Ok(o), Some(r)) if o.status.success() => Ok(Applied::Done(r)),
+            (Ok(o), Some(r)) => Ok(Applied::Done(format!("{r}{}", String::from_utf8_lossy(&o.stdout)))),
+            (Ok(o), None) => Ok(Applied::UseMenu(format!(
+                "{}\n(Resolve did not answer: {} Is Resolve open, and is Preferences > System > General > External scripting set to Local?)",
+                how_menu(),
+                String::from_utf8_lossy(&o.stdout).trim()
+            ))),
+            (Err(_), _) => Ok(Applied::UseMenu(how_menu())),
+        }
+    }
+
+    /// Clips sent from Resolve with "Send Clips to Lumagraft": (media path, clip name).
+    pub fn sent_clips() -> io::Result<Vec<(PathBuf, String)>> {
+        let text = std::fs::read_to_string(bridge_dir().join("clips.tsv"))?;
+        Ok(text
+            .lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| {
+                let f: Vec<&str> = l.split('\t').collect();
+                (PathBuf::from(f[0]), f.get(4).unwrap_or(&"").to_string())
+            })
+            .collect())
+    }
+}

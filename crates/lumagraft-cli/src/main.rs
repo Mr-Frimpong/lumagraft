@@ -18,6 +18,10 @@ USAGE
   lumagraft match --target CLIP --reference GRADED [--reference-source UNGRADED] --out DIR [options]
   lumagraft shots --hero CLIP --out DIR [--reference GRADED [--reference-source UNGRADED]] CLIP...
                                 match every CLIP to the hero shot's exposure and white balance
+  lumagraft resolve apply --lut FILE [--clip MEDIA]...   put a LUT on clips in the open Resolve timeline
+                                (no --clip: the selected clips); --shots DIR applies a shot match
+  lumagraft resolve install     add Lumagraft to Resolve's Workspace > Scripts menu
+  lumagraft resolve clips       list the clips last sent from Resolve
   lumagraft probe CLIP          show the clip's camera, log curve and gamut as detected
   lumagraft presets             list supported camera / display formats
   lumagraft selftest            measure accuracy on built-in synthetic footage and print the results
@@ -48,6 +52,9 @@ SHOTS OPTIONS
   --reference GRADED        also copy this look onto every shot (as in `match`, with the hero as target)
   --reference-source CLIP   the reference before grading, for an exact look match
   --frames N                frames sampled per clip (default 5)
+  --from-resolve            use the clips sent from Resolve (Workspace > Scripts >
+                            Lumagraft - Send Clips); the first is the hero unless --hero is given
+  --apply-in-resolve        put each shot's LUT on its clip in Resolve when done
   Writes shots/<clip>_to_hero.cube for each clip, <clip>_graded.cube when a look is
   given, shots.tsv for the editor bridges, and shot-report.txt.
 ";
@@ -58,6 +65,7 @@ fn main() -> ExitCode {
         Some("match") => cmd_match(&args[1..]),
         Some("probe") => cmd_probe(&args[1..]),
         Some("shots") => cmd_shots(&args[1..]),
+        Some("resolve") => cmd_resolve(&args[1..]),
         Some("presets") => {
             for p in PRESETS {
                 println!("{:<20} {:<11} {}", p.id, p.maker, p.label);
@@ -85,7 +93,7 @@ fn main() -> ExitCode {
 }
 
 fn parse_flags(args: &[String]) -> Result<(HashMap<String, String>, Vec<String>), String> {
-    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview", "--install-premiere-lut"];
+    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview", "--install-premiere-lut", "--from-resolve", "--apply-in-resolve"];
     let mut flags = HashMap::new();
     let mut rest = Vec::new();
     let mut i = 0;
@@ -238,8 +246,18 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
 
 fn cmd_shots(args: &[String]) -> Result<(), String> {
     use lumagraft_core::shotmatch::{match_shot, shot_stats, write_shot_bundle, ShotOut};
-    let (f, rest) = parse_flags(args)?;
-    let hero = PathBuf::from(f.get("--hero").ok_or("--hero is required")?);
+    let (f, mut rest) = parse_flags(args)?;
+    if f.contains_key("--from-resolve") {
+        let sent = lumagraft_core::editors::resolve::sent_clips().map_err(|_| "no clips sent from Resolve yet: in Resolve choose Workspace > Scripts > Lumagraft - Send Clips to Lumagraft".to_string())?;
+        let mut seen = std::collections::HashSet::new();
+        rest.extend(sent.into_iter().map(|(p, _)| p.display().to_string()).filter(|p| seen.insert(p.clone())));
+    }
+    let hero = match f.get("--hero") {
+        Some(h) => PathBuf::from(h),
+        None if f.contains_key("--from-resolve") && !rest.is_empty() => PathBuf::from(rest.remove(0)),
+        None => return Err("--hero is required".into()),
+    };
+    rest.retain(|p| Path::new(p) != hero);
     let out = PathBuf::from(f.get("--out").ok_or("--out is required")?);
     if rest.is_empty() {
         return Err("give at least one clip to match to the hero".into());
@@ -297,7 +315,73 @@ fn cmd_shots(args: &[String]) -> Result<(), String> {
     println!();
     print!("{}", std::fs::read_to_string(out.join("shot-report.txt")).unwrap_or_default());
     println!("\nWrote {} files to {}", files.len(), out.display());
+    if f.contains_key("--apply-in-resolve") {
+        resolve_apply_shots(&out)?;
+    }
     Ok(())
+}
+
+fn resolve_apply_shots(dir: &Path) -> Result<(), String> {
+    use lumagraft_core::editors::resolve::{rules_from_shots, Rule};
+    let manifest = std::fs::read_to_string(dir.join("shots.tsv")).map_err(|e| format!("no shots.tsv in {}: {e}", dir.display()))?;
+    let pairs = rules_from_shots(&manifest);
+    let rules: Vec<Rule> = pairs.iter().map(|(c, l)| Rule { clip: Some(c.as_path()), lut: l.as_path() }).collect();
+    resolve_report(lumagraft_core::editors::resolve::apply(&rules).map_err(|e| e.to_string())?)
+}
+
+fn resolve_report(a: lumagraft_core::editors::resolve::Applied) -> Result<(), String> {
+    use lumagraft_core::editors::resolve::Applied;
+    match a {
+        Applied::Done(r) => println!("\nResolve:\n{r}"),
+        Applied::UseMenu(m) => println!("\n{m}"),
+    }
+    Ok(())
+}
+
+fn cmd_resolve(args: &[String]) -> Result<(), String> {
+    use lumagraft_core::editors::resolve::{self as rv, Rule};
+    match args.first().map(|s| s.as_str()) {
+        Some("install") => {
+            for p in rv::install_menu_scripts().map_err(|e| e.to_string())? {
+                println!("installed {}", p.display());
+            }
+            println!("Restart Resolve once; the entries are under Workspace > Scripts.");
+            Ok(())
+        }
+        Some("clips") => {
+            for (p, name) in rv::sent_clips().map_err(|_| "no clips sent from Resolve yet".to_string())? {
+                println!("{name}\t{}", p.display());
+            }
+            Ok(())
+        }
+        Some("apply") => {
+            let rest = &args[1..];
+            let mut lut = None;
+            let mut clips = Vec::new();
+            let mut shots = None;
+            let mut i = 0;
+            while i < rest.len() {
+                let v = rest.get(i + 1).ok_or_else(|| format!("{} needs a value", rest[i]))?;
+                match rest[i].as_str() {
+                    "--lut" => lut = Some(PathBuf::from(v)),
+                    "--clip" => clips.push(PathBuf::from(v)),
+                    "--shots" => shots = Some(PathBuf::from(v)),
+                    o => return Err(format!("unknown option {o}")),
+                }
+                i += 2;
+            }
+            if let Some(dir) = shots {
+                return resolve_apply_shots(&dir);
+            }
+            let lut = lut.ok_or("--lut or --shots is required")?;
+            if !lut.is_file() {
+                return Err(format!("{} does not exist", lut.display()));
+            }
+            let rules: Vec<Rule> = if clips.is_empty() { vec![Rule { clip: None, lut: &lut }] } else { clips.iter().map(|c| Rule { clip: Some(c.as_path()), lut: &lut }).collect() };
+            resolve_report(rv::apply(&rules).map_err(|e| e.to_string())?)
+        }
+        _ => Err("use: lumagraft resolve apply|install|clips".into()),
+    }
 }
 
 /// Sample clips with a known look, for trying the tool without footage of your own.
