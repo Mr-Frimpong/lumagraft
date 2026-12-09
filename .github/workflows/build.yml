@@ -57,6 +57,10 @@ jobs:
           path: ${{ runner.temp }}/ffmpeg-cache
           key: ffmpeg-${{ env.FFMPEG_VERSION }}-${{ matrix.os }}-v1
 
+      - name: Assembler for the Intel Mac ffmpeg build
+        if: matrix.os == 'macos-15-intel'
+        run: brew install nasm
+
       - name: Bundled ffmpeg (LGPL)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,7 +72,7 @@ jobs:
       - name: ffmpeg for making test clips
         run: |
           case "$RUNNER_OS" in
-            macOS) brew install ffmpeg ;;
+            macOS) brew install ffmpeg ;;  # nasm comes with it, for the Intel build
             Windows) choco install ffmpeg -y --no-progress ;;
             Linux) sudo apt-get install -y ffmpeg ;;
           esac
@@ -80,6 +84,13 @@ jobs:
           export LUMAGRAFT_FFMPEG="$bin/ffmpeg$ext" LUMAGRAFT_FFPROBE="$bin/ffprobe$ext"
           cargo test --workspace -- --nocapture 2>&1 | tee test-output.txt
           cargo run -q -p lumagraft-cli -- selftest | tee -a test-output.txt
+
+      - name: Diagnose decoding differences
+        if: failure()
+        run: |
+          bin="$PWD/app/src-tauri/resources/bin"
+          ext=""; [ "$RUNNER_OS" = Windows ] && ext=".exe"
+          python3 scripts/diagnose-decode.py "$bin/ffmpeg$ext" "$bin/ffprobe$ext" || python scripts/diagnose-decode.py "$bin/ffmpeg$ext" "$bin/ffprobe$ext"
 
       - name: App tests
         working-directory: app/src-tauri
