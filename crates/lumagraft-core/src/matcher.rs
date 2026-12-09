@@ -44,6 +44,8 @@ pub struct FitReport {
     /// a sign of local corrections, grain, sharpening or heavy compression.
     pub inconsistent_fraction: f64,
     pub samples_used: usize,
+    /// ΔE2000 on held-out skin-tone pixels only (paired mode, when skin is present).
+    pub skin_holdout: Option<DeStats>,
     pub notes: Vec<String>,
 }
 
@@ -124,30 +126,52 @@ pub fn fit_paired(
     display: ColorSpace,
     opt: &FitOptions,
 ) -> (LookModel, FitReport) {
+    fit_paired_opts(src, src_space, graded, display, opt, true)
+}
+
+/// As [`fit_paired`]; `protect_skin` gives skin-tone pixels four times the weight,
+/// so where the fit has to compromise it does not compromise on faces.
+pub fn fit_paired_opts(
+    src: &[Vec3],
+    src_space: ColorSpace,
+    graded: &[Vec3],
+    display: ColorSpace,
+    opt: &FitOptions,
+    protect_skin: bool,
+) -> (LookModel, FitReport) {
     assert_eq!(src.len(), graded.len(), "paired fit needs the same number of pixels in both frames");
     let conv = WorkingConverter::new(src_space);
+    let labc = LabConverter::new(display);
     let mut fit_s = Vec::with_capacity(src.len());
     let mut hold = Vec::new();
+    let mut hold_skin = Vec::new();
     for (i, (s, g)) in src.iter().zip(graded).enumerate() {
         if clipped(*s) {
             continue; // a clipped sensor value no longer says what the scene colour was
         }
-        let w = if clipped(*g) { 0.25 } else { 1.0 };
+        let unclipped = !clipped(*g);
+        let skin = if unclipped { crate::lookmatch::skin_weight(labc.lab(*g)) } else { 0.0 };
+        let mut w = if unclipped { 1.0 } else { 0.25 };
+        if protect_skin {
+            w *= 1.0 + 3.0 * skin;
+        }
         let sample = Sample { x: conv.to_working(*s, [1.0; 3]), y: *g, w };
-        // Every 10th pixel (hashed, so not a spatial pattern) is held out to measure the fit.
-        if (i as u64).wrapping_mul(0x9E3779B97F4A7C15) >> 60 == 0 && w == 1.0 {
+        // One pixel in 16 (hashed, so not a spatial pattern) is held out to measure the fit.
+        if (i as u64).wrapping_mul(0x9E3779B97F4A7C15) >> 60 == 0 && unclipped {
+            hold_skin.push(skin > 0.5);
             hold.push(sample);
         } else {
             fit_s.push(sample);
         }
     }
     let (model, res) = fit_model(&fit_s, display, opt);
-    let labc = LabConverter::new(display);
     let des: Vec<f64> = hold.iter().map(|s| delta_e_2000(labc.lab(model.apply_working(s.x)), labc.lab(s.y))).collect();
     let visible = des.iter().filter(|d| **d > 2.0).count() as f64 / des.len().max(1) as f64;
     let inconsistent = res.robust_weights.iter().filter(|w| **w < 0.5).count() as f64 / res.robust_weights.len().max(1) as f64;
     let thr = model.support_threshold();
     let coverage = model.support.iter().filter(|s| **s > thr).count() as f64 / model.support.len() as f64;
+    let skin_des: Vec<f64> = des.iter().zip(&hold_skin).filter(|(_, s)| **s).map(|(d, _)| *d).collect();
+    let skin_holdout = if skin_des.len() >= 50 { Some(de_stats(skin_des)) } else { None };
     let holdout = de_stats(des);
     let mut notes = Vec::new();
     if fit_s.len() < 2000 {
@@ -165,6 +189,7 @@ pub fn fit_paired(
             lattice_coverage: coverage,
             inconsistent_fraction: inconsistent,
             samples_used: fit_s.len(),
+            skin_holdout,
             notes,
         },
     )

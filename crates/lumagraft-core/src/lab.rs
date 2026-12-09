@@ -108,3 +108,22 @@ pub fn de_stats(mut v: Vec<f64>) -> DeStats {
     let q = |p: f64| v[(((n - 1) as f64) * p).round() as usize];
     DeStats { mean: v.iter().sum::<f64>() / n as f64, median: q(0.5), p95: q(0.95), p99: q(0.99), max: v[n - 1], n }
 }
+
+/// Lab -> XYZ (Y of white = 1), inverse of [`xyz_to_lab`].
+pub fn lab_to_xyz(lab: Vec3, white_xy: [f64; 2]) -> Vec3 {
+    const E: f64 = 216.0 / 24389.0;
+    const K: f64 = 24389.0 / 27.0;
+    let w = xy_to_xyz(white_xy);
+    let fy = (lab[0] + 16.0) / 116.0;
+    let fx = fy + lab[1] / 500.0;
+    let fz = fy - lab[2] / 200.0;
+    let inv = |f: f64| {
+        let f3 = f * f * f;
+        if f3 > E {
+            f3
+        } else {
+            (116.0 * f - 16.0) / K
+        }
+    };
+    [inv(fx) * w[0], inv(fy) * w[1], inv(fz) * w[2]]
+}

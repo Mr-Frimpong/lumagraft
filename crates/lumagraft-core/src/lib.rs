@@ -3,11 +3,15 @@
 
 pub mod baseline;
 pub mod colorspace;
+pub mod export;
 pub mod fit;
 pub mod gamut;
 pub mod lab;
+pub mod lookmatch;
 pub mod lut;
 pub mod matcher;
 pub mod math;
+pub mod normalize;
+pub mod session;
 pub mod synth;
 pub mod transfer;
