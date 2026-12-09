@@ -141,3 +141,13 @@ the frame changes.
 
 **D27. `lumagraft demo-clips` writes sample clips with a known look,** so the
 tool can be tried, and its answer checked, without footage.
+
+**D28. Premiere gets a `.cube` and instructions on `main`; the panel stays on a
+branch.** Premiere's UXP API can add Lumetri to a clip but has no documented way
+to set its Input LUT (Adobe community answer, May 2026), so the panel in the
+plan cannot be built as described. This changes the plan, so it is raised as
+question 1 in NOTES.md rather than decided here.
+
+**D29. The PowerGrade script sets the LUT on the clip's node graph,** which is
+where Resolve 21.2's scripting API puts `SetLUT`, with a fallback to the older
+per-clip call.

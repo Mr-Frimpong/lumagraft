@@ -145,7 +145,10 @@ def main():
     project.RefreshLUTList()
 
     res.OpenPage("color")
-    if not item.SetLUT(1, dest):
+    # Resolve 19 and later set LUTs on the clip's node graph; older versions on the clip.
+    graph = item.GetNodeGraph() if hasattr(item, "GetNodeGraph") else None
+    applied = graph.SetLUT(1, dest) if graph is not None else item.SetLUT(1, dest)
+    if not applied:
         raise SystemExit("Resolve refused the LUT: " + dest)
     still = timeline.GrabStill()
     if still is None:
@@ -254,7 +257,7 @@ pub fn write_bundle(dir: &Path, outcome: &MatchOutcome, target: ColorSpace, refe
         let cube_file = format!("Lumagraft_{name}_{cam}.cube");
         put(d.join(&cube_file), combined(65, true))?;
         put(d.join("README.txt"), format!(
-"Lumagraft for Premiere Pro\n\n1. Select the clip, open Lumetri Color > Basic Correction.\n2. Input LUT > Browse... and choose {cube_file}.\n   Use Input LUT, not Creative > Look: the file expects the camera's untouched log signal.\n3. Turn off any automatic log conversion for the clip first\n   (Modify > Interpret Footage > Color: set Override Media Color Space off / no input LUT),\n   otherwise the log is converted twice.\n\nThe Lumagraft panel for Premiere, which loads the LUT for you, is not finished; see NOTES.md.\n"))?;
+"Lumagraft for Premiere Pro\n\n1. Select the clip, open Lumetri Color > Basic Correction.\n2. Input LUT > Browse... and choose {cube_file}.\n   Use Input LUT, not Creative > Look: the file expects the camera's untouched log signal.\n3. Turn off any automatic log conversion for the clip first\n   (Modify > Interpret Footage > Color: no input LUT, no colour space override),\n   otherwise the log is converted twice.\n\nPremiere's plugin API (UXP) cannot set the Input LUT of Lumetri from a panel, so this step is done by hand.\n"))?;
     }
     if opt.capcut {
         let d = dir.join("CapCut");
@@ -262,7 +265,7 @@ pub fn write_bundle(dir: &Path, outcome: &MatchOutcome, target: ColorSpace, refe
         // 33 points: the size every CapCut build accepts.
         put(d.join(&cube_file), combined(33, true))?;
         put(d.join("README.txt"), format!(
-"Lumagraft for CapCut\n\nCapCut has no plugin system, so the LUT has to be imported by hand:\n\n1. Desktop: select the clip, open Adjustment > LUT, click Import and choose {cube_file}.\n   Mobile: copy the file to the phone, then Adjust > LUT > Import.\n2. Set the LUT intensity to 100.\n3. Leave CapCut's own log / colour-space conversion for the clip off, so the LUT sees the camera's log signal.\n\nCapCut applies LUTs at lower precision than Resolve or Premiere, so expect small differences in very saturated colours.\n"))?;
+"Lumagraft for CapCut\n\nCapCut has no plugin system, so the LUT has to be imported by hand, in the desktop app:\n\n1. Select the clip, open Adjustment > LUT, click Import and choose {cube_file}.\n2. Double-click the LUT to apply it to the clip, and leave Intensity at 100.\n3. Leave CapCut's own log / colour-space conversion for the clip off, so the LUT sees the camera's log signal.\n\nLUT import is a CapCut desktop feature; the mobile and web versions may not offer it.\nCapCut applies LUTs at lower precision than Resolve or Premiere, so expect small differences in very saturated colours.\n"))?;
     }
     Ok(written)
 }

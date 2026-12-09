@@ -2,7 +2,20 @@
 
 ## Questions waiting on you
 
-None right now.
+**1. Premiere Pro: the plan said "a UXP panel that loads a .cube into Lumetri".
+Premiere's plugin API cannot do that.** Adobe staff confirmed in May 2026 that
+UXP can add an effect to a clip but offers no documented way to set Lumetri's
+Input LUT. Which do you want?
+
+- **A (recommended, and what `main` does today):** export the `.cube` with
+  three-step instructions; you pick it under Lumetri > Input LUT. A panel that
+  copies the LUT into Premiere's LUT folder and adds Lumetri to the selected
+  clips, leaving you one dropdown click, is drafted on the
+  `premiere-uxp-panel` branch.
+- **B:** `.cube` and instructions only, no panel.
+- **C:** wait for Adobe to add the API, and leave Premiere as `.cube` only until then.
+
+Nothing else is blocked on this.
 
 ## Where things stand
 
@@ -64,5 +77,9 @@ development tool only. The app and the test suite do not need it.
   tag names and tested only with file names and standard tags.
 - The DCTL has been compiled as C and checked numerically, but not yet loaded
   in Resolve. The PowerGrade script has not been run in Resolve.
+- Your DaVinci Resolve was not running when I checked, so nothing was tested in
+  it. I confirmed the script's API calls against Resolve 21.2's scripting
+  reference (LUTs are set on the clip's node graph), but it has not been run.
 - Renders have not been compared across Resolve, Premiere and CapCut.
+- CapCut LUT import is a desktop feature; the mobile and web apps may not offer it.
 - HDR (PQ, HLG) and RAW formats (BRAW, R3D, ARRIRAW) are not supported.
