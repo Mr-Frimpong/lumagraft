@@ -5,6 +5,11 @@ writes them into every Premiere export, as a folder and as `Lumagraft Panel.ccx`
 
 ## What it does
 
+- **Put the Lumagraft LUT on many clips**: set the LUT by hand on one clip
+  (Project panel, right-click > Modify > Interpret Footage, Input LUT > Browse),
+  select it in the timeline and click Learn. Then select the other clips and
+  click Apply. The panel sets the same Input LUT on each selected clip's source in
+  one undo step and reads each one back to confirm it took.
 - **Add Lumetri Color to selected clips**: one click, one undo step. Clips that
   already have Lumetri are left alone. Audio clips are ignored.
 - **Install a .cube file**: copies a LUT into Premiere's Input LUT folder. It asks
@@ -13,9 +18,12 @@ writes them into every Premiere export, as a folder and as `Lumagraft Panel.ccx`
 
 ## What it cannot do
 
-Choose the Input LUT. Premiere's UXP API has no call that sets Lumetri's Input
-LUT, so you pick the `Lumagraft_...` entry under Lumetri Color > Basic
-Correction > Input LUT yourself. If Adobe adds the call, this is the place to use it.
+Pick a .cube by file name. Premiere's UXP API sets an Input LUT only by an
+internal ID (`ClipProjectItem.createSetInputLUTIDAction`) and has no call that
+turns a file into that ID, so the first clip of each LUT is set by hand and the
+panel learns the ID from it. The Input LUT applies to the source clip, so every
+use of that clip in any sequence gets it. Lumetri's own "Input LUT" dropdown
+cannot be set by name either (its parameter takes an undocumented number).
 
 ## How far it is tested
 
@@ -36,7 +44,8 @@ installs a `.ccx` that was zipped by Lumagraft and not by Adobe's packager.
 
 1. Open Adobe's UXP Developer Tool, Add Plugin, choose `manifest.json`, Load.
 2. In Premiere: Window > UXP Plugins > Lumagraft.
-3. Select a clip, click the first button. The panel's status line reports what
+3. Set the Input LUT on one clip by hand, select it, click Learn; select
+   another clip, click Apply. The panel's status line reports what
    happened; an error text there is what to send back.
 
 The panel makes no network requests (`"domains": []` in the manifest).

@@ -8,16 +8,24 @@
   p { margin: 0 0 10px; color: #aaa; }
   button { display: block; margin: 0 0 8px; }
   hr { border: 0; border-top: 1px solid #444; margin: 12px 0; }
+  .small { color: #999; margin: -4px 0 8px; }
   #status { margin-top: 8px; color: #ccc; white-space: pre-wrap; }
 </style>
 </head>
 <body>
   <h1>Lumagraft</h1>
-  <p>Select the clips in the timeline, then:</p>
-  <button id="apply">Add Lumetri Color to selected clips</button>
-  <p>Then open Lumetri Color &gt; Basic Correction &gt; Input LUT and choose the entry that starts with "Lumagraft_". Premiere does not let a panel make that choice for you.</p>
+  <p><b>Put the Lumagraft LUT on many clips</b></p>
+  <p>1. On one clip, set it by hand once: in the Project panel right-click the clip &gt; Modify &gt; Interpret Footage, Input LUT &gt; Browse, choose the Lumagraft .cube.</p>
+  <p>2. Select that clip in the timeline and click Learn.</p>
+  <button id="learn">Learn the LUT from the selected clip</button>
+  <div id="learned" class="small"></div>
+  <p>3. Select the other clips and click Apply.</p>
+  <button id="copy" disabled>Apply the learned LUT to selected clips</button>
   <hr>
-  <p>LUT not in the list? Lumagraft normally installs it when you export. To install one by hand:</p>
+  <p>Grading on top? Add Lumetri Color to the selected clips:</p>
+  <button id="apply">Add Lumetri Color</button>
+  <hr>
+  <p>LUT not offered by Premiere? Install a .cube into its LUT folder:</p>
   <button id="install">Install a .cube file…</button>
   <div id="status"></div>
   <script src="index.js"></script>

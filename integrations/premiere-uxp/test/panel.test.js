@@ -109,3 +109,58 @@ test("cancelling the file dialog does nothing", async () => {
   const uxp = { storage: { localFileSystem: { getFileForOpening: async () => null } } };
   assert.strictEqual(await panel.installLut(uxp, { getItem: () => null, setItem: () => {} }), null);
 });
+
+function fakeLutPremiere({ selected, inputLuts, acceptIds = true }) {
+  // selected: clip names; inputLuts: name -> current Input LUT id
+  const log = { transactions: 0 };
+  let inLock = false;
+  const projectItems = {};
+  const pi = (name) => projectItems[name] || (projectItems[name] = {
+    name,
+    getInputLUTID: async () => inputLuts[name] || "",
+    createSetInputLUTIDAction: (id) => { assert.ok(inLock, "actions inside lockedAccess"); return { name, id }; },
+  });
+  const clip = (name) => ({ getIsSelected: async () => selected.includes(name), getProjectItem: async () => ({ ref: name }) });
+  const sequence = {
+    getVideoTrackCount: async () => 1,
+    getVideoTrack: async () => ({ getTrackItems: async () => Object.keys(inputLuts).map(clip) }),
+  };
+  const project = {
+    getActiveSequence: async () => sequence,
+    lockedAccess: (fn) => { inLock = true; try { fn(); } finally { inLock = false; } },
+    executeTransaction: (fn) => {
+      log.transactions += 1;
+      fn({ addAction: (a) => { if (acceptIds) inputLuts[a.name] = a.id; return true; } });
+      return true;
+    },
+  };
+  const ppro = {
+    Constants: { TrackItemType: { CLIP: 1 } },
+    Project: { getActiveProject: async () => project },
+    ClipProjectItem: { cast: (p) => pi(p.ref) },
+  };
+  return { ppro, log, inputLuts };
+}
+
+test("learns the Input LUT from the selected clip", async () => {
+  const { ppro } = fakeLutPremiere({ selected: ["A"], inputLuts: { A: "guid-1", B: "" } });
+  assert.deepStrictEqual(await panel.learnInputLut(ppro), { id: "guid-1", clip: "A" });
+});
+
+test("learning from a clip without an Input LUT explains how to set one", async () => {
+  const { ppro } = fakeLutPremiere({ selected: ["B"], inputLuts: { A: "guid-1", B: "" } });
+  await assert.rejects(panel.learnInputLut(ppro), /Interpret Footage/);
+});
+
+test("applies the learned LUT to the selected clips in one step and checks each", async () => {
+  const { ppro, log, inputLuts } = fakeLutPremiere({ selected: ["A", "B", "C"], inputLuts: { A: "guid-1", B: "", C: "other", D: "" } });
+  const r = await panel.applyInputLutToSelection(ppro, "guid-1");
+  assert.deepStrictEqual(r, { applied: 2, already: 1, failed: 0 });
+  assert.strictEqual(log.transactions, 1);
+  assert.strictEqual(inputLuts.D, "", "unselected clips untouched");
+});
+
+test("reports clips Premiere did not change", async () => {
+  const { ppro } = fakeLutPremiere({ selected: ["B"], inputLuts: { B: "" }, acceptIds: false });
+  assert.deepStrictEqual(await panel.applyInputLutToSelection(ppro, "guid-1"), { applied: 0, already: 0, failed: 1 });
+});
