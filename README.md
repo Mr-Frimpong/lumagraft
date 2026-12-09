@@ -40,7 +40,10 @@ grade does to a colour the reference never showed. Lumagraft reports both.
 - **DaVinci Resolve**: a script that makes Resolve save a PowerGrade (`.drx`),
   a DCTL that keeps the camera conversion separate from the look (with exposure
   and white balance sliders), and a plain `.cube`.
-- **Premiere Pro**: a `.cube` to load as the Input LUT in Lumetri.
+- **Premiere Pro**: a `.cube` that Lumagraft installs into Premiere's Input LUT
+  list, plus a small helper panel that adds Lumetri Color to the selected
+  clips. You choose the LUT under Lumetri > Input LUT yourself: Premiere gives
+  plugins no way to do that click. The panel is not yet tested inside Premiere.
 - **CapCut**: a `.cube` to import by hand. CapCut has no plugin system, so
   there is no way to load it for you.
 

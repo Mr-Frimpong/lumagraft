@@ -151,3 +151,25 @@ question 1 in NOTES.md rather than decided here.
 **D29. The PowerGrade script sets the LUT on the clip's node graph,** which is
 where Resolve 21.2's scripting API puts `SetLUT`, with a fallback to the older
 per-clip call.
+
+**D30. Premiere: the person chose "LUT file plus helper panel" (2026-12-09), so
+the panel moved to `main` and ships inside every Premiere export.** Supersedes
+D28. Choices made while finishing it:
+- The app installs the LUT into Premiere's per-user Input LUT folder itself
+  (Adobe's documented `Adobe/Common/LUTs/Technical`), because Lumagraft knows
+  the file and the folder and a panel would need two dialogs to do the same.
+  It is the only thing Lumagraft writes outside the folder you export to; the
+  export list and README name the path, a failure never fails the export, and
+  the CLI does it only with `--install-premiere-lut`.
+- The panel finds Lumetri's match name from Premiere's own effect list, so a
+  renamed effect does not break it; `AE.ADBE Lumetri` is the fallback.
+- It walks the video tracks for selected clips, not the raw selection, because
+  the selection also holds audio clips and adding a video effect to those fails.
+- All actions go in one transaction and are created inside the lock, following
+  a developer-forum report that objects created before the lock went stale.
+- The `.ccx` is written by a small store-only zip writer in the core, to keep
+  the core free of dependencies. Checked with `unzip -t`.
+- `localFileSystem: "request"`, not `"fullAccess"`: the panel only ever needs
+  the one folder the user points it at.
+- The panel's logic takes Premiere's modules as arguments so it can be tested
+  under Node. That test proves the logic, not Premiere, and the docs say so.

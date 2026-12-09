@@ -180,6 +180,104 @@ pub struct ExportOptions {
     pub resolve: bool,
     pub premiere: bool,
     pub capcut: bool,
+    /// Also copy the Premiere LUT into Premiere's Input LUT folder
+    /// (see [`premiere_lut_dir`]), so it shows up in Lumetri's dropdown.
+    pub install_premiere_lut: bool,
+}
+
+/// The Premiere Pro helper panel, embedded so export works offline.
+pub const PREMIERE_PANEL: &[(&str, &[u8])] = &[
+    ("manifest.json", include_bytes!("../../../integrations/premiere-uxp/manifest.json")),
+    ("index.html", include_bytes!("../../../integrations/premiere-uxp/index.html")),
+    ("index.js", include_bytes!("../../../integrations/premiere-uxp/index.js")),
+    ("icons/panel.png", include_bytes!("../../../integrations/premiere-uxp/icons/panel.png")),
+    ("icons/panel@2x.png", include_bytes!("../../../integrations/premiere-uxp/icons/panel@2x.png")),
+    ("icons/plugin.png", include_bytes!("../../../integrations/premiere-uxp/icons/plugin.png")),
+    ("icons/plugin@2x.png", include_bytes!("../../../integrations/premiere-uxp/icons/plugin@2x.png")),
+];
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        }
+    }
+    !crc
+}
+
+/// A zip archive with stored (uncompressed) entries. A UXP `.ccx` package is a
+/// zip of the plugin folder; storing avoids needing a compression library.
+pub fn zip_stored(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    // Fixed timestamp (2026-01-01 00:00) so the same input gives the same bytes.
+    let (time, date) = (0u16, ((2026u16 - 1980) << 9) | (1 << 5) | 1);
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        let (n, len) = (name.as_bytes(), data.len() as u32);
+        out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
+        for v in [20u16, 0, 0, time, date] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [crc, len, len] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(n);
+        out.extend_from_slice(data);
+
+        central.extend_from_slice(&0x0201_4B50u32.to_le_bytes());
+        for v in [20u16, 20, 0, 0, time, date] {
+            central.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [crc, len, len] {
+            central.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [n.len() as u16, 0, 0, 0, 0] {
+            central.extend_from_slice(&v.to_le_bytes());
+        }
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(n);
+    }
+    let (start, size, count) = (out.len() as u32, central.len() as u32, files.len() as u16);
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4B50u32.to_le_bytes());
+    for v in [0u16, 0, count, count] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+/// Where Premiere Pro looks for Input LUTs for the current user (Adobe's
+/// documented per-user folder). `None` on systems Premiere does not run on.
+pub fn premiere_lut_dir() -> Option<PathBuf> {
+    premiere_lut_dir_for(std::env::consts::OS, |k| std::env::var_os(k).map(PathBuf::from))
+}
+
+/// Testable form of [`premiere_lut_dir`].
+pub fn premiere_lut_dir_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let base = match os {
+        "macos" => env("HOME")?.join("Library").join("Application Support"),
+        "windows" => env("APPDATA")?,
+        _ => return None,
+    };
+    Some(base.join("Adobe").join("Common").join("LUTs").join("Technical"))
+}
+
+/// Copy a `.cube` into `lut_dir`, creating it if needed. Returns the new path.
+pub fn install_lut(cube: &Path, lut_dir: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(lut_dir)?;
+    let dest = lut_dir.join(cube.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file"))?);
+    fs::copy(cube, &dest)?;
+    Ok(dest)
 }
 
 /// Human-readable match report.
@@ -225,6 +323,7 @@ pub fn write_bundle(dir: &Path, outcome: &MatchOutcome, target: ColorSpace, refe
     let cam = safe_name(&format!("{}_{}", target.curve.id(), target.gamut.name));
     let gains = outcome.normalization.gains;
     let mut written = Vec::new();
+    let mut extra: Vec<PathBuf> = Vec::new();
     let mut put = |path: PathBuf, text: String| -> io::Result<()> {
         if let Some(p) = path.parent() {
             fs::create_dir_all(p)?;
@@ -255,9 +354,35 @@ pub fn write_bundle(dir: &Path, outcome: &MatchOutcome, target: ColorSpace, refe
     if opt.premiere {
         let d = dir.join("Premiere Pro");
         let cube_file = format!("Lumagraft_{name}_{cam}.cube");
+        let lut_name = cube_file.trim_end_matches(".cube").to_string();
         put(d.join(&cube_file), combined(65, true))?;
+        let mut put_bytes = |path: PathBuf, data: &[u8]| -> io::Result<()> {
+            if let Some(p) = path.parent() {
+                fs::create_dir_all(p)?;
+            }
+            fs::write(&path, data)?;
+            extra.push(path);
+            Ok(())
+        };
+        for (rel, data) in PREMIERE_PANEL {
+            put_bytes(d.join("Lumagraft Panel").join(rel), data)?;
+        }
+        put_bytes(d.join("Lumagraft Panel.ccx"), &zip_stored(PREMIERE_PANEL))?;
+        // Installing is a convenience; a failure (no permission, no Premiere) must not fail the export.
+        let installed = if opt.install_premiere_lut {
+            premiere_lut_dir().and_then(|lut_dir| install_lut(&d.join(&cube_file), &lut_dir).ok())
+        } else {
+            None
+        };
+        let step1 = match &installed {
+            Some(p) => format!("1. The LUT is already installed for Premiere:\n   {}\n   Restart Premiere Pro once so it appears in the Input LUT list.", p.display()),
+            None => format!("1. Install the LUT: copy {cube_file} into Premiere's Input LUT folder (create it if missing), then restart Premiere Pro.\n   macOS:   ~/Library/Application Support/Adobe/Common/LUTs/Technical\n   Windows: C:\\Users\\<you>\\AppData\\Roaming\\Adobe\\Common\\LUTs\\Technical\n   (Or skip this and use Input LUT > Browse... in step 3.)"),
+        };
+        if let Some(p) = installed {
+            extra.push(p);
+        }
         put(d.join("README.txt"), format!(
-"Lumagraft for Premiere Pro\n\n1. Select the clip, open Lumetri Color > Basic Correction.\n2. Input LUT > Browse... and choose {cube_file}.\n   Use Input LUT, not Creative > Look: the file expects the camera's untouched log signal.\n3. Turn off any automatic log conversion for the clip first\n   (Modify > Interpret Footage > Color: no input LUT, no colour space override),\n   otherwise the log is converted twice.\n\nPremiere's plugin API (UXP) cannot set the Input LUT of Lumetri from a panel, so this step is done by hand.\n"))?;
+"Lumagraft for Premiere Pro\n\n{step1}\n\n2. Select the clips in the timeline and add Lumetri Color.\n   With the Lumagraft panel (optional, Premiere Pro 25.6 or later): Window > UXP Plugins > Lumagraft,\n   then click \"Add Lumetri Color to selected clips\".\n   To install the panel, double-click \"Lumagraft Panel.ccx\" (Creative Cloud installs it and warns that it is\n   not from the marketplace), or load the \"Lumagraft Panel\" folder with Adobe's UXP Developer Tool.\n   Without the panel: drag Lumetri Color onto the clips from the Effects panel.\n\n3. In Lumetri Color > Basic Correction > Input LUT, choose {lut_name}.\n   This click is always done by hand: Premiere's plugin API (UXP) has no way to set the Input LUT.\n   Use Input LUT, not Creative > Look: the file expects the camera's untouched log signal.\n\n4. Turn off any automatic log conversion for the clip first\n   (Modify > Interpret Footage > Color: no input LUT, no colour space override),\n   otherwise the log is converted twice.\n\nThe panel has been tested against stand-ins for Premiere's API, not inside Premiere Pro itself.\nIf it reports an error, steps 1, 3 and 4 work without it.\n"))?;
     }
     if opt.capcut {
         let d = dir.join("CapCut");
@@ -267,5 +392,6 @@ pub fn write_bundle(dir: &Path, outcome: &MatchOutcome, target: ColorSpace, refe
         put(d.join("README.txt"), format!(
 "Lumagraft for CapCut\n\nCapCut has no plugin system, so the LUT has to be imported by hand, in the desktop app:\n\n1. Select the clip, open Adjustment > LUT, click Import and choose {cube_file}.\n2. Double-click the LUT to apply it to the clip, and leave Intensity at 100.\n3. Leave CapCut's own log / colour-space conversion for the clip off, so the LUT sees the camera's log signal.\n\nLUT import is a CapCut desktop feature; the mobile and web versions may not offer it.\nCapCut applies LUTs at lower precision than Resolve or Premiere, so expect small differences in very saturated colours.\n"))?;
     }
+    written.extend(extra);
     Ok(written)
 }

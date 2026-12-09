@@ -10,9 +10,16 @@
       "type": "panel",
       "id": "lumagraftPanel",
       "label": { "default": "Lumagraft" },
-      "minimumSize": { "width": 260, "height": 220 },
-      "preferredDockedSize": { "width": 300, "height": 320 }
+      "minimumSize": { "width": 260, "height": 260 },
+      "preferredDockedSize": { "width": 300, "height": 360 },
+      "preferredFloatingSize": { "width": 320, "height": 380 },
+      "icons": [
+        { "width": 23, "height": 23, "path": "icons/panel.png", "scale": [1, 2], "theme": ["all"], "species": ["toolbar"] }
+      ]
     }
+  ],
+  "icons": [
+    { "width": 24, "height": 24, "path": "icons/plugin.png", "scale": [1, 2], "theme": ["all"], "species": ["pluginList"] }
   ],
   "requiredPermissions": {
     "localFileSystem": "request",

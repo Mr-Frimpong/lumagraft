@@ -105,7 +105,7 @@ fn bundle_files_reproduce_the_match() {
     assert!(outcome.confidence.meets_thresholds, "{:?}", outcome.report.holdout);
     assert_eq!(outcome.confidence.label, "Exact match");
     let dir = std::env::temp_dir().join(format!("lumagraft_bundle_{}", std::process::id()));
-    let files = write_bundle(&dir, &outcome, tspace, Some(rspace), &ExportOptions { name: "Test Look".into(), resolve: true, premiere: true, capcut: true }).unwrap();
+    let files = write_bundle(&dir, &outcome, tspace, Some(rspace), &ExportOptions { name: "Test Look".into(), resolve: true, premiere: true, capcut: true, install_premiere_lut: false }).unwrap();
     assert!(files.len() >= 10);
     let want: Vec<Vec3> = tgt.iter().map(|p| look.apply(tc.to_linear_ap1(*p))).collect();
     let read = |rel: &str| Lut3D::parse_cube(&std::fs::read_to_string(dir.join(rel)).unwrap()).unwrap();
@@ -128,6 +128,24 @@ fn bundle_files_reproduce_the_match() {
     let s = compare_display(&got, &want, display);
     println!("{:<70} mean {:.3} p99 {:.3}", "DCTL + look LUT", s.mean, s.p99);
     assert!(s.mean < 1.0 && s.p99 < 2.0, "{s:?}");
+    // Premiere: the panel ships as a folder and as an installable .ccx, and nothing was installed outside `dir`.
+    assert!(files.iter().all(|f| f.starts_with(&dir)));
+    let panel = dir.join("Premiere Pro/Lumagraft Panel");
+    for (rel, data) in lumagraft_core::export::PREMIERE_PANEL {
+        assert_eq!(&std::fs::read(panel.join(rel)).unwrap()[..], *data, "{rel}");
+    }
+    let manifest = std::fs::read_to_string(panel.join("manifest.json")).unwrap();
+    assert!(manifest.contains("\"premierepro\"") && manifest.contains("\"domains\": []"), "panel must target Premiere and allow no network");
+    let readme = std::fs::read_to_string(dir.join("Premiere Pro/README.txt")).unwrap();
+    assert!(readme.contains("Lumagraft_Test_Look_vlog_Panasonic_V-Gamut") && readme.contains("by hand"), "{readme}");
+    let ccx = dir.join("Premiere Pro/Lumagraft Panel.ccx");
+    if let Ok(out) = std::process::Command::new("unzip").arg("-t").arg(&ccx).output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("No errors detected"), "{text}");
+        assert!(text.contains("manifest.json") && text.contains("icons/panel@2x.png"), "{text}");
+    } else {
+        println!("unzip not found: .ccx archive not checked by an independent tool");
+    }
     let report = std::fs::read_to_string(dir.join("report.txt")).unwrap();
     assert!(report.contains("PASS") && report.contains("Exact match"), "{report}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -148,4 +166,38 @@ fn cube_format_round_trips() {
     let rows: Vec<&str> = text.lines().filter(|l| l.chars().next().map_or(false, |c| c.is_ascii_digit())).collect();
     assert!(rows[1].starts_with("0.1225"), "second entry should step red: {}", rows[1]);
     assert!(Lut3D::parse_cube("LUT_3D_SIZE 2\n0 0 0\n").is_err());
+}
+
+#[test]
+fn premiere_lut_folder_and_install() {
+    use lumagraft_core::export::{install_lut, premiere_lut_dir_for};
+    use std::path::PathBuf;
+    let env = |k: &str| match k {
+        "HOME" => Some(PathBuf::from("/Users/a")),
+        "APPDATA" => Some(PathBuf::from("C:/Users/a/AppData/Roaming")),
+        _ => None,
+    };
+    assert_eq!(premiere_lut_dir_for("macos", env), Some(PathBuf::from("/Users/a/Library/Application Support/Adobe/Common/LUTs/Technical")));
+    assert_eq!(premiere_lut_dir_for("windows", env), Some(PathBuf::from("C:/Users/a/AppData/Roaming/Adobe/Common/LUTs/Technical")));
+    assert_eq!(premiere_lut_dir_for("linux", env), None);
+    assert_eq!(premiere_lut_dir_for("macos", |_| None), None);
+
+    let dir = std::env::temp_dir().join(format!("lumagraft_install_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cube = dir.join("Lumagraft_X.cube");
+    std::fs::write(&cube, "LUT_3D_SIZE 2\n").unwrap();
+    let dest = install_lut(&cube, &dir.join("Adobe/Common/LUTs/Technical")).unwrap();
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "LUT_3D_SIZE 2\n");
+    assert!(dest.ends_with("Adobe/Common/LUTs/Technical/Lumagraft_X.cube"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs the panel's own test (logic against stand-ins for Premiere's API) when Node is installed.
+#[test]
+fn premiere_panel_logic() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/premiere-uxp");
+    match std::process::Command::new("node").arg("--test").arg(root.join("test/panel.test.js")).output() {
+        Ok(out) => assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        Err(_) => println!("node not found: panel logic test skipped"),
+    }
 }

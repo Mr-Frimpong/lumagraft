@@ -33,6 +33,7 @@ MATCH OPTIONS
   --name NAME               name used in file names (default: the reference's file name)
   --frames N                frames sampled per clip (default 5)
   --editors LIST            comma list of resolve,premiere,capcut (default: all)
+  --install-premiere-lut    also copy the LUT into Premiere Pro's Input LUT folder for this user
   --no-exposure             do not match exposure
   --no-white-balance        do not match white balance
   --no-skin                 do not give skin tones extra weight
@@ -71,7 +72,7 @@ fn main() -> ExitCode {
 }
 
 fn parse_flags(args: &[String]) -> Result<(HashMap<String, String>, Vec<String>), String> {
-    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview"];
+    let switches = ["--no-exposure", "--no-white-balance", "--no-skin", "--preview", "--install-premiere-lut"];
     let mut flags = HashMap::new();
     let mut rest = Vec::new();
     let mut i = 0;
@@ -199,7 +200,7 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
 
     let editors = f.get("--editors").cloned().unwrap_or_else(|| "resolve,premiere,capcut".to_string());
     let name = f.get("--name").cloned().unwrap_or_else(|| reference.file_stem().and_then(|s| s.to_str()).unwrap_or("match").to_string());
-    let opt = ExportOptions { name, resolve: editors.contains("resolve"), premiere: editors.contains("premiere"), capcut: editors.contains("capcut") };
+    let opt = ExportOptions { name, resolve: editors.contains("resolve"), premiere: editors.contains("premiere"), capcut: editors.contains("capcut"), install_premiere_lut: f.contains_key("--install-premiere-lut") };
     let mut files = write_bundle(&out, &outcome, tspace, src_space, &opt).map_err(|e| format!("could not write to {}: {e}", out.display()))?;
     if f.contains_key("--preview") {
         let frame = media::read_frame(&tools, &tinfo, media::sample_times(&tinfo, 1)[0], tsize.0, tsize.1)?;

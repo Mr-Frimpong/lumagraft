@@ -326,7 +326,7 @@ impl Session {
     pub fn export(&self, dir: &Path, name: &str, editors: &[String]) -> Result<Vec<String>, String> {
         let m = self.matched.as_ref().ok_or("Run a match before exporting.")?;
         let has = |e: &str| editors.iter().any(|x| x == e);
-        let opt = ExportOptions { name: name.to_string(), resolve: has("resolve"), premiere: has("premiere"), capcut: has("capcut") };
+        let opt = ExportOptions { name: name.to_string(), resolve: has("resolve"), premiere: has("premiere"), capcut: has("capcut"), install_premiere_lut: has("premiere") };
         let files = write_bundle(dir, &m.outcome, m.target_space, m.source_space, &opt).map_err(|e| format!("Could not write to {}: {e}", dir.display()))?;
         Ok(files.iter().map(|p| p.display().to_string()).collect())
     }

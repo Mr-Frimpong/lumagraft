@@ -19,3 +19,10 @@ from third-party LUTs.
 | ACEScct, AP0, AP1 | Academy, S-2016-001 and S-2014-004 |
 | CIEDE2000 | Sharma, Wu, Dalal, "The CIEDE2000 Color-Difference Formula", 2005 |
 | ColorChecker reference values | X-Rite ColorChecker Classic, 2005 data (via BabelColor) |
+
+## Premiere Pro panel
+
+- Adobe, Premiere UXP API reference: VideoFilterFactory, VideoComponentChain, Component, TrackItemSelection, VideoClipTrackItem, CompoundAction (https://developer.adobe.com/premiere-pro/uxp/ppro_reference/), read 2026-12-09.
+- Adobe, UXP manifest (https://developer.adobe.com/premiere-pro/uxp/plugins/concepts/manifest), read 2026-12-09.
+- Adobe community FAQ, "Premiere Pro Lumetri Color custom LUT directory and location": per-user and all-users LUT folders, Technical feeds Input LUT, scanned at launch.
+- Creative Cloud Developer Forums, "The script object is no longer valid when trying to append video filter component": create actions inside the lock, keep audio items out.

@@ -2,20 +2,10 @@
 
 ## Questions waiting on you
 
-**1. Premiere Pro: the plan said "a UXP panel that loads a .cube into Lumetri".
-Premiere's plugin API cannot do that.** Adobe staff confirmed in May 2026 that
-UXP can add an effect to a clip but offers no documented way to set Lumetri's
-Input LUT. Which do you want?
+None.
 
-- **A (recommended, and what `main` does today):** export the `.cube` with
-  three-step instructions; you pick it under Lumetri > Input LUT. A panel that
-  copies the LUT into Premiere's LUT folder and adds Lumetri to the selected
-  clips, leaving you one dropdown click, is drafted on the
-  `premiere-uxp-panel` branch.
-- **B:** `.cube` and instructions only, no panel.
-- **C:** wait for Adobe to add the API, and leave Premiere as `.cube` only until then.
-
-Nothing else is blocked on this.
+*Answered 2026-12-09, question 1 (Premiere): you chose "LUT file plus helper
+panel". Done on `main`; see step 9 in the log and D30.*
 
 ## Where things stand
 
@@ -70,6 +60,19 @@ development tool only. The app and the test suite do not need it.
    (`docs/app-screenshot.png`). It has not been built or run on macOS or
    Windows yet, and no installers have been produced.
 
+8. **Premiere helper panel** (done to the limit of what can be checked without
+   Premiere; 2 new tests, 22 core tests pass). Your answer to question 1 was
+   "LUT file plus helper panel". Every Premiere export now holds the `.cube`,
+   the panel as a folder and as `Lumagraft Panel.ccx`, and a README. The app
+   also copies the LUT into Premiere's per-user Input LUT folder so it is in
+   Lumetri's list after a restart (CLI: `--install-premiere-lut`). The panel
+   adds Lumetri Color to the selected clips in one undo step. Choosing the
+   Input LUT stays one manual click, because Premiere has no call for it.
+   Tested: panel logic under Node against stand-ins for Premiere's API, the
+   `.ccx` with `unzip -t`, the LUT folder paths and the copy. Not tested: the
+   panel inside Premiere Pro. `integrations/premiere-uxp/README.md` lists the
+   three things that can only be proven there and how to do the first run.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,
@@ -81,5 +84,6 @@ development tool only. The app and the test suite do not need it.
   it. I confirmed the script's API calls against Resolve 21.2's scripting
   reference (LUTs are set on the clip's node graph), but it has not been run.
 - Renders have not been compared across Resolve, Premiere and CapCut.
+- The Premiere panel has not been loaded in Premiere Pro (see step 8).
 - CapCut LUT import is a desktop feature; the mobile and web apps may not offer it.
 - HDR (PQ, HLG) and RAW formats (BRAW, R3D, ARRIRAW) are not supported.

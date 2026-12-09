@@ -6,17 +6,20 @@
   body { font-family: sans-serif; font-size: 12px; color: #ddd; padding: 12px; }
   h1 { font-size: 13px; margin: 0 0 8px; }
   p { margin: 0 0 10px; color: #aaa; }
-  button { margin: 0 0 8px; }
+  button { display: block; margin: 0 0 8px; }
+  hr { border: 0; border-top: 1px solid #444; margin: 12px 0; }
   #status { margin-top: 8px; color: #ccc; white-space: pre-wrap; }
 </style>
 </head>
 <body>
   <h1>Lumagraft</h1>
-  <p>Installs a Lumagraft LUT and adds Lumetri Color to the selected clips. You then choose the LUT under Lumetri &gt; Basic Correction &gt; Input LUT.</p>
-  <button id="pick">1. Choose the exported .cube…</button>
-  <button id="folder">2. Choose Premiere's LUT folder…</button>
-  <button id="apply" disabled>3. Install LUT and add Lumetri to selection</button>
-  <div id="status">Draft: not yet tested in Premiere Pro.</div>
+  <p>Select the clips in the timeline, then:</p>
+  <button id="apply">Add Lumetri Color to selected clips</button>
+  <p>Then open Lumetri Color &gt; Basic Correction &gt; Input LUT and choose the entry that starts with "Lumagraft_". Premiere does not let a panel make that choice for you.</p>
+  <hr>
+  <p>LUT not in the list? Lumagraft normally installs it when you export. To install one by hand:</p>
+  <button id="install">Install a .cube file…</button>
+  <div id="status"></div>
   <script src="index.js"></script>
 </body>
 </html>
