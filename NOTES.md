@@ -2,12 +2,10 @@
 
 ## Questions waiting on you
 
-**2. Mac and Windows builds are blocked by GitHub billing (2026-12-09).** The
-build workflow (`.github/workflows/build.yml`) is ready, but GitHub refused to
-start it: "recent account payments have failed or your spending limit needs to
-be increased" (Settings > Billing & plans). Fix that, or say if you would rather
-make the repository public (Actions minutes are free for public repositories)
-or build the Mac version on your own Mac.
+None.
+
+*Answered 2026-12-09, question 2 (GitHub billing blocked the builds): you made
+the repository public, so the builds run free on GitHub.*
 
 *Answered 2026-12-09, question 1 (Premiere): you chose "LUT file plus helper
 panel". Done on `main`; see step 9 in the log and D30.*
@@ -78,15 +76,19 @@ development tool only. The app and the test suite do not need it.
    panel inside Premiere Pro. `integrations/premiere-uxp/README.md` lists the
    three things that can only be proven there and how to do the first run.
 
-9. **Mac, Windows and Linux builds** (set up, not yet run). GitHub builds and
-   tests on macOS Apple Silicon, macOS Intel, Windows and Linux, decodes the
-   test clips with the ffmpeg that ships in the app, and uploads `.dmg`,
-   `.msi` / `.exe` and `.AppImage` / `.deb` files. Start it by pushing main to
-   the `release-build` branch. Code fixes for Windows: no console window per
-   frame read; WebView2 bundled so installing needs no internet. Core and CLI
-   type-check for Windows from Linux. The first run did not start because of
-   GitHub billing (question 2). The apps are not signed by Apple or Microsoft
-   yet, so the first launch shows a warning (D31).
+9. **Mac, Windows and Linux builds** (done; all tests pass on all four
+   systems). GitHub builds and tests on macOS Apple Silicon, macOS Intel,
+   Windows and Linux, and uploads `.dmg`, `.msi` / `.exe` and `.AppImage` /
+   `.deb` files to the run (Actions tab > build > newest run > Artifacts).
+   Start it by pushing main to the `release-build` branch. Every system gives
+   the same end-to-end accuracy: mean ΔE 0.13 (ProRes) and 0.20 (H.264), and
+   28/28 threshold tests. Getting there found a real bug: FFmpeg 8 decoded
+   8-bit H.264 with wrong colours through the filter settings Lumagraft used
+   (D32, D33). Windows fix: no console window per frame read; WebView2 is
+   bundled so installing needs no internet. The apps are not signed by Apple
+   or Microsoft yet, so the first launch shows a warning (D31). The installers
+   are built and tested on those systems but nobody has yet installed one and
+   used the app on a real Mac or Windows PC.
 
 ## Known gaps (not yet verified, stated plainly)
 
@@ -100,5 +102,6 @@ development tool only. The app and the test suite do not need it.
   reference (LUTs are set on the clip's node graph), but it has not been run.
 - Renders have not been compared across Resolve, Premiere and CapCut.
 - The Premiere panel has not been loaded in Premiere Pro (see step 8).
+- No one has installed and clicked through the Mac or Windows app yet (step 9).
 - CapCut LUT import is a desktop feature; the mobile and web apps may not offer it.
 - HDR (PQ, HLG) and RAW formats (BRAW, R3D, ARRIRAW) are not supported.

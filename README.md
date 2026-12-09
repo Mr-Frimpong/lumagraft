@@ -35,6 +35,18 @@ What no tool of this kind can do: reproduce power windows, masks, tracked or
 keyed corrections, grain, sharpening or glow from the reference, or know what a
 grade does to a colour the reference never showed. Lumagraft reports both.
 
+## Download
+
+Installers for macOS (Apple Silicon and Intel), Windows and Linux are built by
+GitHub: open the Actions tab, the newest successful **build** run, and download
+from Artifacts. They include ffmpeg, so nothing else needs installing, and need
+no internet connection.
+
+They are not yet signed by Apple or Microsoft. The first time:
+- **macOS**: open Lumagraft once, close the warning, then go to System Settings >
+  Privacy & Security and click Open Anyway next to Lumagraft.
+- **Windows**: on the SmartScreen warning, click More info > Run anyway.
+
 ## What each editor gets
 
 - **DaVinci Resolve**: a script that makes Resolve save a PowerGrade (`.drx`),
