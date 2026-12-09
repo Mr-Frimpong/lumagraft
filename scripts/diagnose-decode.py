@@ -49,3 +49,32 @@ for c in clips:
             got = struct.unpack(f"<{w*h*3}H", out.stdout[: w * h * 6])
             d = sum(abs(a - b) for a, b in zip(got, truth)) / len(truth) / 65535
             print(f"  {os.path.basename(c)} {name} ss={ss}: bytes={len(out.stdout)} mean |decoded - encoded| = {d:.5f}")
+
+print("\n== Filter variants on the 8-bit H.264 clip (bundled ffmpeg)")
+for c in clips:
+    if not c.endswith(".mp4") or not os.path.exists(c + ".ppm"):
+        continue
+    w, h, truth = read_ppm(c + ".ppm")
+    base = "flags=area+accurate_rnd+full_chroma_int:in_color_matrix=bt709:in_range=tv:out_range=pc"
+    variants = {
+        "current": f"scale={w}:{h}:{base}",
+        "no accurate_rnd": f"scale={w}:{h}:flags=area+full_chroma_int:in_color_matrix=bt709:in_range=tv:out_range=pc",
+        "no full_chroma_int": f"scale={w}:{h}:flags=area+accurate_rnd:in_color_matrix=bt709:in_range=tv:out_range=pc",
+        "bicubic": f"scale={w}:{h}:flags=bicubic+accurate_rnd+full_chroma_int:in_color_matrix=bt709:in_range=tv:out_range=pc",
+        "via yuv444p16": f"format=yuv444p16le,scale={w}:{h}:{base}",
+        "via yuv444p10": f"format=yuv444p10le,scale={w}:{h}:{base}",
+        "via yuv422p10": f"format=yuv422p10le,scale={w}:{h}:{base}",
+        "to gbrp16": f"scale={w}:{h}:{base},format=gbrp16le",
+    }
+    for label, vf in variants.items():
+        for name, ff in (("bundled", bundled_ffmpeg), ("system", "ffmpeg")):
+            pix = "gbrp16le" if label == "to gbrp16" else "rgb48le"
+            out = subprocess.run([ff, "-v", "error", "-nostdin", "-i", c, "-frames:v", "1", "-vf", vf, "-pix_fmt", pix, "-f", "rawvideo", "-"], capture_output=True)
+            if len(out.stdout) < w * h * 6:
+                print(f"  {label:<20} {name}: failed {out.stderr.decode()[-200:]}"); continue
+            got = struct.unpack(f"<{w*h*3}H", out.stdout[: w * h * 6])
+            if pix == "gbrp16le":  # planar G, B, R
+                n = w * h
+                got = [v for i in range(n) for v in (got[2 * n + i], got[i], got[n + i])]
+            d = sum(abs(a - b) for a, b in zip(got, truth)) / len(truth) / 65535
+            print(f"  {label:<20} {name}: mean |decoded - encoded| = {d:.5f}")
