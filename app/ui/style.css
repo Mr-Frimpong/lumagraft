@@ -161,3 +161,5 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
 .style-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; display: block; }
 .style-card b { display: block; font-size: 12.5px; margin-top: 6px; }
 .style-card span { display: block; color: var(--dim); font-size: 11px; margin-top: 2px; }
+.halation-opt { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--dim); cursor: pointer; }
+.halation-opt input { margin: 0; accent-color: var(--accent, #e0a050); }

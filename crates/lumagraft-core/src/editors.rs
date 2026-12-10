@@ -10,6 +10,18 @@ pub mod resolve {
     use std::path::{Path, PathBuf};
 
     pub const BRIDGE_PY: &str = include_str!("../../../integrations/resolve/lumagraft_bridge.py");
+    /// Lumagraft's own film halation, a DCTL with sliders (Amount, Threshold,
+    /// Radius, Warmth). The bridge puts it on the "Diffusion + Halation" node.
+    pub const HALATION_DCTL: &str = include_str!("../../../integrations/resolve/dctl/Lumagraft_Halation.dctl");
+
+    /// Extras for a job, beyond the match itself.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct JobOptions {
+        /// Add film halation on the node labelled Halation/Diffusion, when the
+        /// clip's node tree has one. A creative add: off by default, since it
+        /// changes the picture away from the matched reference.
+        pub halation: bool,
+    }
     pub const MENU_APPLY: &str = "Lumagraft - Apply Grade.py";
     pub const MENU_SEND: &str = "Lumagraft - Send Clips to Lumagraft.py";
     pub const MENU_TEMPLATE: &str = "Lumagraft - Save Node Template.py";
@@ -91,9 +103,19 @@ pub mod resolve {
 
     /// Write the job the bridge reads. Returns its path.
     pub fn write_job(rules: &[Rule]) -> io::Result<PathBuf> {
+        write_job_with(rules, JobOptions::default())
+    }
+
+    /// The job with extras: a `!halation` line names the halation DCTL.
+    pub fn write_job_with(rules: &[Rule], opts: JobOptions) -> io::Result<PathBuf> {
         let dir = bridge_dir();
         std::fs::create_dir_all(&dir)?;
         let mut s = String::from("# Lumagraft job: media path (or * for the selected clips), LUT, [balance LUT, look LUT, [node grade]]\n");
+        if opts.halation {
+            let p = dir.join("Lumagraft_Halation.dctl");
+            std::fs::write(&p, HALATION_DCTL)?;
+            s.push_str(&format!("!halation\t{}\n", abs(&p)));
+        }
         for r in rules {
             let clip = r.clip.map(abs).unwrap_or_else(|| "*".to_string());
             if clip.contains('\t') || clip.contains('\n') {
@@ -153,8 +175,13 @@ pub mod resolve {
     /// Install the menu scripts, write the job, then try to apply it at once
     /// through Resolve's Python. Falls back to the menu entry.
     pub fn apply(rules: &[Rule]) -> io::Result<Applied> {
+        apply_with(rules, JobOptions::default())
+    }
+
+    /// [`apply`] with extras such as halation.
+    pub fn apply_with(rules: &[Rule], opts: JobOptions) -> io::Result<Applied> {
         let menu = install_menu_scripts();
-        let job = write_job(rules)?;
+        let job = write_job_with(rules, opts)?;
         let how_menu = || {
             let where_ = match &menu {
                 Ok(_) => "Workspace > Scripts > Lumagraft - Apply Grade".to_string(),
@@ -183,10 +210,15 @@ pub mod resolve {
 
     /// Apply a shot-match folder (its `shots.tsv`) to the matching clips in Resolve.
     pub fn apply_shots(dir: &Path) -> io::Result<Applied> {
+        apply_shots_with(dir, JobOptions::default())
+    }
+
+    /// [`apply_shots`] with extras such as halation.
+    pub fn apply_shots_with(dir: &Path, opts: JobOptions) -> io::Result<Applied> {
         let manifest = std::fs::read_to_string(dir.join("shots.tsv"))?;
         let shots = rules_from_shots(&manifest);
         let rules: Vec<Rule> = shots.iter().map(|s| s.rule()).collect();
-        apply(&rules)
+        apply_with(&rules, opts)
     }
 
     /// Clips sent from Resolve with "Send Clips to Lumagraft": (media path, clip name).

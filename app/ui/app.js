@@ -427,6 +427,8 @@ $("dlg-close").addEventListener("click", () => $("dlg").close());
 
 const lookName = () => (state.clips.reference ? state.clips.reference.name.replace(/\.[^.]+$/, "") : "Look");
 
+$("opt-halation").addEventListener("change", (e) => invoke("set_halation", { on: e.target.checked }).catch((err) => toast(String(err), true)));
+
 // Step 3: one click per editor. Files go to the Lumagraft folder; no questions.
 document.querySelectorAll("[data-send]").forEach((btn) => btn.addEventListener("click", async () => {
   const editor = btn.dataset.send;

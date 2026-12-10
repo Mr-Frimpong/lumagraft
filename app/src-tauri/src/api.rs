@@ -207,6 +207,8 @@ pub struct Session {
     others: Vec<PathBuf>,
     /// A built-in look chosen instead of a reference clip.
     style: Option<String>,
+    /// Add Lumagraft's film halation in Resolve (on the template's Halation node).
+    halation: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -416,6 +418,16 @@ impl Session {
         Ok(())
     }
 
+    /// Add film halation when grading in Resolve. A creative add on its own node,
+    /// left out of the match and the preview.
+    pub fn set_halation(&mut self, on: bool) {
+        self.halation = on;
+    }
+
+    fn job_options(&self) -> editors::resolve::JobOptions {
+        editors::resolve::JobOptions { halation: self.halation }
+    }
+
     /// How much of the look to use (0..1). Re-renders the preview; every export follows.
     pub fn set_strength(&mut self, strength: f64, time: f64) -> Result<PreviewView, String> {
         let m = self.matched.as_mut().ok_or("Run a match first.")?;
@@ -465,7 +477,7 @@ impl Session {
         let grade = lumagraft_core::nodes::NodeGrade::build(&m.outcome.model, m.target_space, gains, 65)
             .write(&dir, &format!("Lumagraft_{}_Nodes", safe_name(name)))
             .map_err(|e| e.to_string())?;
-        let a = editors::resolve::apply(&[editors::resolve::Rule { clip: None, lut: &path, split: Some((&balance, &look)), grade: Some(&grade) }]).map_err(|e| e.to_string())?;
+        let a = editors::resolve::apply_with(&[editors::resolve::Rule { clip: None, lut: &path, split: Some((&balance, &look)), grade: Some(&grade) }], self.job_options()).map_err(|e| e.to_string())?;
         Ok(applied_text(a))
     }
 
@@ -522,7 +534,7 @@ impl Session {
     /// Put each matched shot's LUT on its clip in Resolve.
     pub fn apply_shots_in_resolve(&self) -> Result<String, String> {
         let dir = self.last_shots.as_ref().ok_or("Match the shots first.")?;
-        editors::resolve::apply_shots(dir).map(applied_text).map_err(|e| e.to_string())
+        editors::resolve::apply_shots_with(dir, self.job_options()).map(applied_text).map_err(|e| e.to_string())
     }
 
     /// Clips to grade besides the target. The target stays the hero shot.
@@ -700,6 +712,11 @@ pub fn list_styles() -> Vec<StyleView> {
 #[tauri::command(async)]
 pub fn set_style(state: tauri::State<AppState>, id: Option<String>) -> Result<(), String> {
     lock(&state).set_style(id)
+}
+
+#[tauri::command(async)]
+pub fn set_halation(state: tauri::State<AppState>, on: bool) {
+    lock(&state).set_halation(on)
 }
 
 #[tauri::command(async)]
@@ -891,6 +908,13 @@ mod tests {
             assert!(grade.contains(role), "node grade has {role}: {grade}");
         }
         assert!(dir.join("scripts").join(lumagraft_core::editors::resolve::MENU_APPLY).is_file());
+        assert!(!job.contains("!halation"), "halation is off unless asked for");
+        s.set_halation(true);
+        s.apply_in_resolve("Warm Fade").unwrap();
+        let job = std::fs::read_to_string(dir.join("bridge/job.tsv")).unwrap();
+        let h = job.lines().find(|l| l.starts_with("!halation\t")).expect("halation line");
+        assert!(std::fs::read_to_string(h.split('\t').nth(1).unwrap()).unwrap().contains("DEFINE_UI_PARAMS(amount"));
+        s.set_halation(false);
 
         // Shot matching: a second shot of the hero's scene, one stop under.
         let dark: Vec<_> = scene_image(Scene::General, 640, 360, 8).iter().map(|p| [p[0] * 0.5, p[1] * 0.5, p[2] * 0.5]).collect();

@@ -222,6 +222,36 @@ class BridgeTest(unittest.TestCase):
         self.assertTrue(nodes[5]["lut"].endswith("look.cube"))
         self.assertIn("node tree", open(os.path.join(bridge, "result.txt")).read())
 
+    def test_halation_goes_on_its_node(self):
+        bridge = os.environ["LUMAGRAFT_BRIDGE_DIR"]
+        with open(os.path.join(bridge, "node-template.drx"), "w") as f:
+            f.write("\n".join(["Camera to ACEScct (CST)", "Exposure + White Balance", "Contrast + Saturation", "Windows",
+                               "Diffusion + Halation", "Haze + Flare", "Curves", "Look", "Output (Rec.709)"]))
+        grade = os.path.join(self.tmp, "m.lgrade")
+        with open(grade, "w") as f:
+            f.write("cst\tlut\t%s\nlook\tlut\t%s\noutput\tlut\t%s\n" % (self.cube("m_cst.cube"), self.cube("m_look.cube"), self.cube("m_output.cube")))
+            f.write("balance\tcdl\t1 1 1\t0 0 0\t1 1 1\t1.0\ncontrast\tcdl\t1 1 1\t0 0 0\t1 1 1\t1.0\n")
+        dctl = os.path.join(self.tmp, "Lumagraft_Halation.dctl")
+        open(dctl, "w").write("// dctl\n")
+        b = Item("B002", "b", selected=True)
+        self.job(["!halation\t" + dctl, "*\t" + self.lut + "\t" + self.cube("bal.cube") + "\t" + self.cube("look.cube") + "\t" + grade])
+        run_bridge(Resolve([b]), "apply")
+        nodes = b.versions["Lumagraft"]["nodes"]
+        self.assertEqual(nodes[4]["lut"], os.path.join(self.lutroot, "Lumagraft", "Lumagraft_Halation.dctl"))
+        result = open(os.path.join(bridge, "result.txt")).read()
+        self.assertIn("applied 1", result)
+        self.assertIn("halation on node 5", result)
+
+    def test_halation_without_template_is_skipped(self):
+        dctl = os.path.join(self.tmp, "Lumagraft_Halation.dctl")
+        open(dctl, "w").write("// dctl\n")
+        a = Item("A001", self.media)
+        self.job(["!halation\t" + dctl, self.media + "\t" + self.lut])
+        run_bridge(Resolve([a]), "apply")
+        result = open(os.path.join(os.environ["LUMAGRAFT_BRIDGE_DIR"], "result.txt")).read()
+        self.assertIn("applied 1", result)
+        self.assertIn("halation needs the node template", result)
+
     def test_small_template_labels(self):
         hero = Item("A001", self.media)
         hero.versions["Version 1"]["nodes"] = [{"lut": None, "label": ""} for _ in range(3)]

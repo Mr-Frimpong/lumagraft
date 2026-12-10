@@ -221,6 +221,18 @@ Space Transform, 3 Primary Color Correction, 4 Gradient Power Windows,
     model by the exact (paired) fit, so the fix bar, look strength, Resolve
     nodes and every export work the same; all eight reproduce within mean ΔE
     1.0 / p99 2.0 (unit test). Next: halation and grain.
+26. **Film halation in Resolve** (done, D48). Our own DCTL,
+    `integrations/resolve/dctl/Lumagraft_Halation.dctl`: highlights above a
+    threshold spread a soft red-orange glow, added in linear light, ACEScct in
+    and out. Sliders in the node: Amount, Threshold (stops over grey), Radius
+    (scaled to frame width), Warmth. Compiled in Resolve Studio 21.2 through
+    the MCP (valid), then removed again. App: tick "Add film halation in
+    Resolve" before sending; the bridge copies the DCTL into Resolve's LUT
+    folder and puts it on the node labelled "Diffusion + Halation" of the
+    saved template. Off by default, not in the preview or the match numbers.
+    Grain is not shipped: a DCTL has no frame counter, so its grain would be
+    frozen on screen. Use Resolve's own Film Grain (Effects) on the "Haze +
+    Flare" node or a node after it. Bridge tests 10/10.
 
 ## Known gaps (not yet verified, stated plainly)
 

@@ -315,3 +315,14 @@ ungraded clip. One code path for everything after that. Exposure and white
 balance are not auto-matched for a built-in look (there is no real scene to
 match to); the person's own fix applies. No third-party looks are copied:
 the names are generic and the parameters are our own.
+
+**D48. Halation is an add-on node, grain is left to Resolve.** Halation goes
+on its own labelled node as a DCTL with sliders, so the person can dial or
+disable it, and it never touches the matched nodes or the accuracy numbers
+(off by default). It needs the saved node template; without one it is
+skipped with a note rather than stacked on the single LUT. Grain is not
+written as a DCTL: DCTL has no time or frame input, so grain would not move
+between frames and would look like a dirty screen. Resolve's built-in Film
+Grain does it properly. Halation is written from the physics (light
+reflecting off the film base into the red layer), not copied from any paid
+plugin.

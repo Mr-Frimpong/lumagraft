@@ -46,6 +46,8 @@ CREATIVE = PLAN[3:7]
 # How Lumagraft finds each role's node: words in its label.
 ROLES = [("cst", ("cst", "camera to", "input")), ("balance", ("exposure", "white balance", "balance")),
          ("contrast", ("contrast", "saturation")), ("look", ("look",)), ("output", ("output", "display"))]
+# Optional: the node that gets Lumagraft's halation DCTL when the job asks for it.
+HALATION_WORDS = ("halation", "diffusion")
 
 
 def bridge_dir():
@@ -106,11 +108,36 @@ def read_job(path):
             if not line or line.startswith("#"):
                 continue
             parts = line.split("\t")
+            if parts[0].startswith("!"):
+                continue  # job options, see read_options
             if len(parts) >= 2 and parts[1]:
                 split = (parts[2], parts[3]) if len(parts) >= 4 and parts[2] and parts[3] else None
                 grade = parts[4] if len(parts) >= 5 and parts[4] else None
                 rules.append((parts[0], parts[1], split, grade))
     return rules
+
+
+def read_options(path):
+    """Job options: lines "!name<TAB>value", e.g. "!halation<TAB>/path/Lumagraft_Halation.dctl"."""
+    opts = {}
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\r\n").split("\t")
+            if parts[0].startswith("!") and len(parts) >= 2:
+                opts[parts[0][1:]] = parts[1]
+    return opts
+
+
+def add_halation(item, dctl):
+    """Put the halation DCTL on the node labelled Halation/Diffusion. Returns a note."""
+    graph = item.GetNodeGraph()
+    n = (graph.GetNumNodes() or 0) if graph else 0
+    at = find_node(graph, n, HALATION_WORDS, None) if n else None
+    if not at:
+        return "no Halation node in this tree, halation skipped"
+    if not graph.SetLUT(at, dctl):
+        return "Resolve refused the halation DCTL"
+    return "halation on node %d" % at
 
 
 def read_grade(path):
@@ -274,7 +301,7 @@ def save_template(resolve):
     return "Saved a %d-node template: %s.%s" % (n, ", ".join(labels), note)
 
 
-def apply_job(resolve, rules):
+def apply_job(resolve, rules, options=None):
     project = resolve.GetProjectManager().GetCurrentProject()
     timeline = project.GetCurrentTimeline() if project else None
     if not timeline:
@@ -330,6 +357,16 @@ def apply_job(resolve, rules):
             grades[path] = g
         return grades[path]
 
+    halation = None
+    if options and options.get("halation"):
+        if template:
+            halation = place(options["halation"])
+            if isinstance(halation, Exception):
+                log.append("halation: %s" % halation)
+                halation = None
+        else:
+            log.append("halation needs the node template (Save Node Template in Resolve first), skipped")
+
     for item, (lut, split, grade_path) in targets:
         where = place(lut)
         name = item.GetName() or "clip"
@@ -347,6 +384,8 @@ def apply_job(resolve, rules):
             log.append("%s: %s" % (name, err))
         else:
             done += 1
+            if halation and how != "one node":
+                how += "; " + add_halation(item, halation)
             log.append("%s: %s (%s)" % (name, os.path.basename(lut), how))
     return log, done
 
@@ -394,7 +433,7 @@ def main(argv):
     if not os.path.isfile(job):
         print("Lumagraft: nothing to apply. Export from Lumagraft with 'Apply in Resolve' first.")
         return 1
-    log, done = apply_job(resolve, read_job(job))
+    log, done = apply_job(resolve, read_job(job), read_options(job))
     stamp = time.strftime("%Y-%m-%d %H:%M:%S")
     with open(os.path.join(folder, "result.txt"), "w", encoding="utf-8") as f:
         f.write("%s\napplied %d\n%s\n" % (stamp, done, "\n".join(log)))

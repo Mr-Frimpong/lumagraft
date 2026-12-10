@@ -21,6 +21,7 @@ pub fn run() {
             api::set_strength,
             api::list_styles,
             api::set_style,
+            api::set_halation,
             api::export_bundle,
             api::self_test,
             api::tool_status,

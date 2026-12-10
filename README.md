@@ -130,4 +130,4 @@ from source they are found on the PATH.
 - `crates/lumagraft-cli`: the `lumagraft` command.
 - `app`: the desktop app (Tauri shell, plain HTML/CSS/JS interface).
 - `NOTES.md`: status, open questions, known gaps. `DECISIONS.md`: why things
-  are the way they are.
+  are the way they are. Tick "Add film halation in Resolve" to also put Lumagraft's halation DCTL (Amount, Threshold, Radius, Warmth sliders) on the "Diffusion + Halation" node. For grain, use Resolve's Film Grain effect.

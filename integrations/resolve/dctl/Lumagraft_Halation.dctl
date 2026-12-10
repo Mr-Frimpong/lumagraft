@@ -1,0 +1,59 @@
+// Lumagraft Halation (DCTL, ACEScct in and out)
+// The red-orange glow film gives bright highlights: light that passes through
+// the emulsion, reflects off the film base and exposes the red layer around it.
+// Written for Lumagraft. Put it on the "Diffusion + Halation" node of an ACEScct
+// node tree. Sliders in the node: Amount (0 = off), Threshold, Radius, Warmth.
+// Runs offline; no network.
+
+DEFINE_UI_PARAMS(amount, Amount, DCTLUI_SLIDER_FLOAT, 0.25, 0.0, 1.0, 0.01)
+DEFINE_UI_PARAMS(threshold, Threshold stops, DCTLUI_SLIDER_FLOAT, 2.5, 0.0, 6.0, 0.1)
+DEFINE_UI_PARAMS(radius, Radius, DCTLUI_SLIDER_FLOAT, 18.0, 2.0, 80.0, 1.0)
+DEFINE_UI_PARAMS(warmth, Warmth, DCTLUI_SLIDER_FLOAT, 0.8, 0.0, 1.0, 0.01)
+
+__DEVICE__ float cct_to_lin(float x) {
+    return x <= 0.155251141552511f ? (x - 0.0729055341958355f) / 10.5402377416545f : _exp2f(x * 17.52f - 9.72f);
+}
+
+__DEVICE__ float lin_to_cct(float x) {
+    return x <= 0.0078125f ? 10.5402377416545f * x + 0.0729055341958355f : (_log2f(x) + 9.72f) / 17.52f;
+}
+
+__DEVICE__ float energy(__TEXTURE__ r, __TEXTURE__ g, __TEXTURE__ b, int x, int y, int w, int h, float thr) {
+    int cx = x < 0 ? 0 : (x > w - 1 ? w - 1 : x);
+    int cy = y < 0 ? 0 : (y > h - 1 ? h - 1 : y);
+    float lr = cct_to_lin(_tex2D(r, cx, cy));
+    float lg = cct_to_lin(_tex2D(g, cx, cy));
+    float lb = cct_to_lin(_tex2D(b, cx, cy));
+    float lum = 0.2722287f * lr + 0.6740818f * lg + 0.0536895f * lb;
+    return _fmaxf(lum - thr, 0.0f);
+}
+
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, __TEXTURE__ p_TexR, __TEXTURE__ p_TexG, __TEXTURE__ p_TexB) {
+    float r0 = _tex2D(p_TexR, p_X, p_Y);
+    float g0 = _tex2D(p_TexG, p_X, p_Y);
+    float b0 = _tex2D(p_TexB, p_X, p_Y);
+    if (amount <= 0.0f) {
+        return make_float3(r0, g0, b0);
+    }
+    float thr = 0.18f * _exp2f(threshold);
+    float rad = radius * (float)p_Width / 1920.0f;
+    // Three rings of eight taps, weighted toward the centre: a cheap soft blur.
+    float sum = 0.0f;
+    float wsum = 0.0f;
+    for (int ring = 1; ring <= 3; ring++) {
+        float rr = rad * (float)ring / 3.0f;
+        float wt = 1.0f / (float)ring;
+        for (int k = 0; k < 8; k++) {
+            float a = 0.785398163f * ((float)k + 0.5f * (float)(ring & 1));
+            int sx = p_X + (int)(rr * _cosf(a));
+            int sy = p_Y + (int)(rr * _sinf(a));
+            sum += wt * energy(p_TexR, p_TexG, p_TexB, sx, sy, p_Width, p_Height, thr);
+            wsum += wt;
+        }
+    }
+    float glow = amount * sum / wsum;
+    float lr = cct_to_lin(r0) + glow * 1.0f;
+    float lg = cct_to_lin(g0) + glow * (0.45f - 0.3f * warmth);
+    float lb = cct_to_lin(b0) + glow * (0.30f - 0.25f * warmth);
+    return make_float3(lin_to_cct(lr), lin_to_cct(lg), lin_to_cct(lb));
+}
