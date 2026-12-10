@@ -104,7 +104,7 @@ pub fn run_match(req: &MatchRequest) -> MatchOutcome {
             // so no separate gains are applied.
             let opt = RefOnlyOptions { protect_skin: req.protect_skin, ..RefOnlyOptions::default() };
             let (model, report) =
-                fit_reference_only(req.target, req.target_space, [1.0; 3], req.reference, req.display, &opt, TransferMethod::OptimalTransport);
+                fit_reference_only(req.target, req.target_space, [1.0; 3], req.reference, req.display, &opt, TransferMethod::Auto);
             (model, report, Normalization::none())
         }
     };

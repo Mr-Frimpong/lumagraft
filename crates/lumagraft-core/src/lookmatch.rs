@@ -148,6 +148,117 @@ pub fn distribution_transfer(x: &[Vec3], r: &[Vec3], iterations: usize, seed: u6
     x
 }
 
+/// Content-robust transfer for when the reference shows a different scene.
+///
+/// Full distribution transfer also copies the reference's *content* (an orange
+/// room makes a blue sky orange). This keeps only what a grade does to every
+/// scene: the tone curve (`tone` = how strongly the lightness distribution is
+/// matched, 0..1), the tint of near-neutral colours per lightness band (read
+/// from the least saturated pixels, which are mostly greys and whites in any
+/// scene) and an overall saturation change.
+pub fn neutral_axis_transfer(x: &[Vec3], r: &[Vec3], tone: f64) -> Vec<Vec3> {
+    if x.is_empty() || r.is_empty() {
+        return x.to_vec();
+    }
+    const BANDS: usize = 6;
+    let sorted = |v: &mut Vec<f64>| v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let quant = |v: &[f64], q: f64| v[((v.len() - 1) as f64 * q.clamp(0.0, 1.0)).round() as usize];
+    let mut lx: Vec<f64> = x.iter().map(|p| p[0]).collect();
+    let mut lr: Vec<f64> = r.iter().map(|p| p[0]).collect();
+    sorted(&mut lx);
+    sorted(&mut lr);
+    // Lightness: quantile map, blended with identity by `tone`. Across different
+    // scenes the lightness distribution mostly reflects the scene's key, not the
+    // grade (even black and white points: measured, they made matters worse).
+    let map_l = |l: f64| {
+        let rank = lx.partition_point(|v| *v < l) as f64 / lx.len() as f64;
+        l + (quant(&lr, rank) - l) * tone
+    };
+    // Per band of the *mapped* lightness: neutral tint and chroma level.
+    let band_stats = |pts: &[(f64, f64, f64)]| -> ([Vec3; BANDS], [f64; BANDS]) {
+        let mut tint = [[0.0; 3]; BANDS];
+        let mut chroma = [0.0; BANDS];
+        for b in 0..BANDS {
+            let (lo, hi) = (100.0 * b as f64 / BANDS as f64, 100.0 * (b + 1) as f64 / BANDS as f64);
+            let mut inband: Vec<(f64, f64, f64)> = pts.iter().copied().filter(|p| p.0 >= lo - 4.0 && p.0 < hi + 4.0).collect();
+            if inband.len() < 50 {
+                tint[b] = [f64::NAN; 3];
+                chroma[b] = f64::NAN;
+                continue;
+            }
+            inband.sort_by(|a, b| a.1.hypot(a.2).partial_cmp(&b.1.hypot(b.2)).unwrap());
+            let low = &inband[..(inband.len() / 4).max(10)];
+            let mut a: Vec<f64> = low.iter().map(|p| p.1).collect();
+            let mut bb: Vec<f64> = low.iter().map(|p| p.2).collect();
+            sorted(&mut a);
+            sorted(&mut bb);
+            tint[b] = [0.0, quant(&a, 0.5), quant(&bb, 0.5)];
+            let mut c: Vec<f64> = inband.iter().map(|p| (p.1 - tint[b][1]).hypot(p.2 - tint[b][2])).collect();
+            sorted(&mut c);
+            chroma[b] = quant(&c, 0.75);
+        }
+        // Fill empty bands from neighbours.
+        for _ in 0..BANDS {
+            for b in 0..BANDS {
+                if tint[b][1].is_nan() {
+                    let n = if b > 0 && !tint[b - 1][1].is_nan() { Some(b - 1) } else if b + 1 < BANDS && !tint[b + 1][1].is_nan() { Some(b + 1) } else { None };
+                    if let Some(n) = n {
+                        tint[b] = tint[n];
+                        chroma[b] = chroma[n];
+                    }
+                }
+            }
+        }
+        (tint, chroma)
+    };
+    let xm: Vec<(f64, f64, f64)> = x.iter().map(|p| (map_l(p[0]), p[1], p[2])).collect();
+    let rp: Vec<(f64, f64, f64)> = r.iter().map(|p| (p[0], p[1], p[2])).collect();
+    let (tx, cx) = band_stats(&xm);
+    let (tr, cr) = band_stats(&rp);
+    // One saturation factor for the whole picture (per-band factors follow content).
+    let mut ratios: Vec<f64> = (0..BANDS).filter(|b| cx[*b].is_finite() && cr[*b].is_finite() && cx[*b] > 1.0).map(|b| cr[b] / cx[b]).collect();
+    sorted(&mut ratios);
+    let sat = if ratios.is_empty() { 1.0 } else { quant(&ratios, 0.5).clamp(0.6, 1.4) };
+    let interp = |t: &[Vec3; BANDS], l: f64, k: usize| {
+        let f = (l / (100.0 / BANDS as f64) - 0.5).clamp(0.0, (BANDS - 1) as f64);
+        let i = f.floor() as usize;
+        let w = f - i as f64;
+        let v = |j: usize| if t[j][k].is_nan() { 0.0 } else { t[j][k] };
+        v(i) * (1.0 - w) + v((i + 1).min(BANDS - 1)) * w
+    };
+    xm.iter()
+        .map(|&(l, a, b)| {
+            let (ax, bx) = (interp(&tx, l, 1), interp(&tx, l, 2));
+            let (ar, br) = (interp(&tr, l, 1), interp(&tr, l, 2));
+            [l, ar + (a - ax) * sat, br + (b - bx) * sat]
+        })
+        .collect()
+}
+
+/// How different two Lab colour distributions are, as an average sliced
+/// Wasserstein distance (ΔE-like units) over a few fixed directions.
+pub fn distribution_distance(x: &[Vec3], r: &[Vec3]) -> f64 {
+    if x.is_empty() || r.is_empty() {
+        return 0.0;
+    }
+    let dirs: [[f64; 3]; 7] = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [0.577, 0.577, 0.577], [0.577, -0.577, 0.577], [0., 0.707, 0.707], [0., 0.707, -0.707]];
+    let mut total = 0.0;
+    for d in dirs {
+        let proj = |v: &[Vec3]| {
+            let mut p: Vec<f64> = v.iter().map(|c| c[0] * d[0] + c[1] * d[1] + c[2] * d[2]).collect();
+            p.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            p
+        };
+        let (px, pr) = (proj(x), proj(r));
+        let n = 200;
+        total += (0..n).map(|i| {
+            let q = (i as f64 + 0.5) / n as f64;
+            (px[(q * (px.len() - 1) as f64) as usize] - pr[(q * (pr.len() - 1) as f64) as usize]).abs()
+        }).sum::<f64>() / n as f64;
+    }
+    total / dirs.len() as f64
+}
+
 /// Reinhard et al. 2001 mean / standard-deviation transfer in Lab. Kept as the
 /// baseline that the optimal-transport method has to beat in the tests.
 pub fn reinhard_transfer(x: &[Vec3], r: &[Vec3]) -> Vec<Vec3> {
@@ -198,6 +309,23 @@ fn lab_to_display(space: &ColorSpace, from_xyz: &Mat3, lab: Vec3) -> Vec3 {
 pub enum TransferMethod {
     OptimalTransport,
     Reinhard,
+    /// [`neutral_axis_transfer`] with the given tone strength.
+    NeutralAxis(f64),
+    /// Decide from the clips: full transport when the two scenes look alike,
+    /// the content-robust transfer when they do not, a blend in between.
+    Auto,
+}
+
+/// Scene distance (after the content-robust transfer) up to which the scenes
+/// count as alike, and from which they count as different. Set from the
+/// measurements in `tests/refonly_explore.rs`: alike scenes measured 0.7-2.9,
+/// different ones 5.2-15.4.
+pub const SCENES_ALIKE: f64 = 3.5;
+pub const SCENES_DIFFERENT: f64 = 5.5;
+
+/// Share of full transport to use, from the scene distance.
+pub fn transport_share(distance: f64) -> f64 {
+    ((SCENES_DIFFERENT - distance) / (SCENES_DIFFERENT - SCENES_ALIKE)).clamp(0.0, 1.0)
 }
 
 /// Estimate a look from the target clip (camera signal) and a graded reference
@@ -222,16 +350,44 @@ pub fn fit_reference_only(
     let x: Vec<Vec3> = tw.iter().map(|w| labc.lab(render.render_working(*w))).collect();
     let r: Vec<Vec3> = rf.iter().map(|p| labc.lab(*p)).collect();
 
+    let mut scene_note = None;
+    // How much of the reference's own colours to copy (1 = all, as in plain transport).
+    let mut share = 1.0;
     let mut moved = match method {
         TransferMethod::OptimalTransport => distribution_transfer(&x, &r, opt.iterations, 0x4C47),
         TransferMethod::Reinhard => reinhard_transfer(&x, &r),
+        TransferMethod::NeutralAxis(t) => neutral_axis_transfer(&x, &r, t),
+        TransferMethod::Auto => {
+            let robust = neutral_axis_transfer(&x, &r, 0.0);
+            let d = distribution_distance(&subsample(&robust, 12_000), &subsample(&r, 12_000));
+            let w = transport_share(d);
+            share = w;
+            scene_note = Some(if w >= 1.0 {
+                format!("The two scenes look alike (distance {d:.1}), so the full colour distribution was matched.")
+            } else if w <= 0.0 {
+                format!("The two scenes look different (distance {d:.1}), so only the grade's tint and saturation were copied, not the reference's colours or brightness. Expect an approximation.")
+            } else {
+                format!("The scenes are partly alike (distance {d:.1}); the match blends a full colour match ({:.0} %) with copying only the grade's tint.", w * 100.0)
+            });
+            if w <= 0.0 {
+                robust
+            } else {
+                let full = distribution_transfer(&x, &r, opt.iterations, 0x4C47);
+                full.iter().zip(&robust).map(|(f, b)| [b[0] + (f[0] - b[0]) * w, b[1] + (f[1] - b[1]) * w, b[2] + (f[2] - b[2]) * w]).collect()
+            }
+        }
     };
 
     // Skin: match the target's skin tones to the reference's skin tones on their own,
     // so a global shift driven by, say, a lot of foliage cannot drag faces with it.
     let mut notes = Vec::new();
     let mut weights = vec![1.0f64; x.len()];
-    if opt.protect_skin && method == TransferMethod::OptimalTransport {
+    if let Some(n) = scene_note.take() {
+        notes.push(n);
+    }
+    // Different scenes: the reference's skin is someone else's skin under other
+    // light, so it is copied only as far as the rest of its colours are.
+    if opt.protect_skin && matches!(method, TransferMethod::OptimalTransport | TransferMethod::Auto) && share > 0.0 {
         let xs: Vec<f64> = x.iter().map(|p| skin_weight(*p)).collect();
         let x_idx: Vec<usize> = (0..x.len()).filter(|i| xs[*i] > 0.5).collect();
         let r_skin: Vec<Vec3> = r.iter().copied().filter(|p| skin_weight(*p) > 0.5).collect();
@@ -240,7 +396,7 @@ pub fn fit_reference_only(
             let x_skin: Vec<Vec3> = x_idx.iter().map(|i| x[*i]).collect();
             let skin_moved = distribution_transfer(&x_skin, &r_skin, opt.iterations, 0x534B);
             for (k, &i) in x_idx.iter().enumerate() {
-                let w = ((xs[i] - 0.5) * 2.0).clamp(0.0, 1.0);
+                let w = ((xs[i] - 0.5) * 2.0).clamp(0.0, 1.0) * share;
                 for c in 0..3 {
                     moved[i][c] = moved[i][c] * (1.0 - w) + skin_moved[k][c] * w;
                 }

@@ -150,7 +150,7 @@ pub fn run(mut progress: impl FnMut(&Row)) -> Vec<Row> {
         let tspace = cam("vlog-vgamut");
         let reference = grade(look, &encode_camera(&scene_ap1(a, 120_000, 31), ref_space, 10, 0.0, 1), ref_space);
         let tgt = encode_camera(&scene_ap1(b, 120_000, 77), tspace, 10, 0.0, 2);
-        let (model, _) = fit_reference_only(&tgt, tspace, [1.0; 3], &reference, display, &RefOnlyOptions::default(), TransferMethod::OptimalTransport);
+        let (model, _) = fit_reference_only(&tgt, tspace, [1.0; 3], &reference, display, &RefOnlyOptions::default(), TransferMethod::Auto);
         let conv = WorkingConverter::new(tspace);
         let got: Vec<Vec3> = tgt.iter().map(|p| model.apply_clip(&conv, *p, [1.0; 3])).collect();
         compare_display(&got, &grade(look, &tgt, tspace), display)

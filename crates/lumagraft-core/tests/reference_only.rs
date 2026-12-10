@@ -50,8 +50,21 @@ fn similar_scenes_beat_the_reinhard_baseline() {
 fn different_scenes_are_reported_not_promised() {
     for (a, b) in [(Scene::WarmInterior, Scene::DayExterior), (Scene::DayExterior, Scene::WarmInterior), (Scene::General, Scene::WarmInterior)] {
         let s = run(Look::TealOrange, a, b, TransferMethod::OptimalTransport);
-        show(&format!("reference-only / teal-orange / {a:?} ref -> {b:?} target"), &s);
-        assert!(s.mean.is_finite());
+        show(&format!("reference-only / teal-orange / {a:?} ref -> {b:?} target / transport"), &s);
+        let auto = run(Look::TealOrange, a, b, TransferMethod::Auto);
+        show(&format!("reference-only / teal-orange / {a:?} ref -> {b:?} target / auto"), &auto);
+        // Full transport copies the other scene's colours (measured 14-33); the
+        // automatic choice copies only the grade (measured 2.9-3.9).
+        assert!(auto.mean < 5.0 && auto.mean < s.mean / 3.0, "auto {:.2} vs transport {:.2}", auto.mean, s.mean);
+    }
+}
+
+#[test]
+fn auto_keeps_full_transport_for_alike_scenes() {
+    for look in ALL_LOOKS {
+        let ot = run(look, Scene::General, Scene::General, TransferMethod::OptimalTransport);
+        let auto = run(look, Scene::General, Scene::General, TransferMethod::Auto);
+        assert!((auto.mean - ot.mean).abs() < 0.05, "{}: auto {:.2} transport {:.2}", look.name(), auto.mean, ot.mean);
     }
 }
 
