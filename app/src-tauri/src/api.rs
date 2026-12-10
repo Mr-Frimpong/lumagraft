@@ -138,6 +138,8 @@ pub struct PreviewView {
 #[serde(rename_all = "camelCase")]
 pub struct MatchView {
     mode: String,
+    /// Name of the built-in look, when one is used instead of a reference.
+    style: Option<String>,
     label: String,
     score: f64,
     meets_thresholds: bool,
@@ -203,6 +205,8 @@ pub struct Session {
     last_shots: Option<PathBuf>,
     /// More clips to grade besides the target (the hero): matched to it, then given the look.
     others: Vec<PathBuf>,
+    /// A built-in look chosen instead of a reference clip.
+    style: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -302,13 +306,19 @@ impl Session {
     pub fn run(&mut self, opt: MatchOptions) -> Result<MatchView, String> {
         let tools = self.tools()?;
         let target = self.clips.get("target").ok_or("Add the clip you want to grade.")?;
-        let reference = self.clips.get("reference").ok_or("Add the graded reference.")?;
         let tspace = target.space().ok_or("Choose the target clip's log format.")?;
-        let display = reference.space().ok_or("Choose the reference's display format.")?;
         let frames = opt.frames.clamp(1, 12);
+        let style = self.style.as_deref().and_then(lumagraft_core::styles::style);
 
         let tsize = media::analysis_size(&target.info, ANALYSIS_WIDTH);
         let tpix = media::read_samples(&tools, &target.info, &media::sample_times(&target.info, frames), tsize)?;
+        // A built-in look stands in for a reference clip with its ungraded version.
+        let (rpix, display, spix, sspace) = if let Some(st) = style {
+            let (src, space, graded) = st.reference_pair();
+            (graded, ColorSpace::rec709(), src, Some(space))
+        } else {
+        let reference = self.clips.get("reference").ok_or("Add the graded reference, or pick a built-in look.")?;
+        let display = reference.space().ok_or("Choose the reference's display format.")?;
         let rsize = media::analysis_size(&reference.info, ANALYSIS_WIDTH);
         let rtimes = media::sample_times(&reference.info, frames);
         let rpix = media::read_samples(&tools, &reference.info, &rtimes, rsize)?;
@@ -328,6 +338,8 @@ impl Session {
             spix = media::read_samples(&tools, &src.info, &rtimes, rsize)?;
             sspace = Some(s);
         }
+            (rpix, display, spix, sspace)
+        };
         // The person's own exposure / white-balance fix: the picked patch's colour.
         let white = match opt.fix_white {
             Some([x, y, t]) => {
@@ -361,7 +373,8 @@ impl Session {
             reference: &rpix,
             display,
             reference_source: sspace.map(|s| (spix.as_slice(), s)),
-            normalize: NormalizeOptions { exposure: opt.exposure, white_balance: opt.white_balance, max_stops: 3.0 },
+            // A built-in look has no scene of its own to match exposure to.
+            normalize: NormalizeOptions { exposure: opt.exposure && style.is_none(), white_balance: opt.white_balance && style.is_none(), max_stops: 3.0 },
             protect_skin: opt.skin,
             lut_size: 33, fix,
         });
@@ -373,6 +386,7 @@ impl Session {
         let (c, r, n) = (&m.outcome.confidence, &m.outcome.report, &m.outcome.normalization);
         Ok(MatchView {
             mode: if r.mode == MatchMode::Paired { "paired" } else { "reference-only" }.to_string(),
+            style: style.map(|s| s.name.to_string()),
             label: c.label.to_string(),
             score: c.score,
             meets_thresholds: c.meets_thresholds,
@@ -390,6 +404,16 @@ impl Session {
             report,
             preview,
         })
+    }
+
+    /// Use a built-in look instead of a reference clip (None: back to the reference).
+    pub fn set_style(&mut self, id: Option<String>) -> Result<(), String> {
+        if let Some(i) = &id {
+            lumagraft_core::styles::style(i).ok_or(format!("unknown look '{i}'"))?;
+        }
+        self.style = id;
+        self.matched = None;
+        Ok(())
     }
 
     /// How much of the look to use (0..1). Re-renders the preview; every export follows.
@@ -611,11 +635,12 @@ pub fn list_presets() -> Vec<PresetView> {
 
 /// Clips named on the command line (`--reference`, `--source`, `--target`), so the
 /// app can be opened on a set of files from a script or a file manager action.
+/// `--style ID` opens with a built-in look instead of a reference (role "style").
 #[tauri::command]
 pub fn launch_files() -> Vec<(String, String)> {
     let args: Vec<String> = std::env::args().collect();
     let mut out = Vec::new();
-    for role in ["reference", "source", "target"] {
+    for role in ["style", "reference", "source", "target"] {
         if let Some(i) = args.iter().position(|a| a == &format!("--{role}")) {
             if let Some(p) = args.get(i + 1) {
                 out.push((role.to_string(), p.clone()));
@@ -653,6 +678,28 @@ pub fn match_now(state: tauri::State<AppState>, options: MatchOptions) -> Result
 #[tauri::command(async)]
 pub fn preview_at(state: tauri::State<AppState>, time: f64) -> Result<PreviewView, String> {
     lock(&state).preview(time)
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleView {
+    id: String,
+    name: String,
+    blurb: String,
+    swatch: String,
+}
+
+#[tauri::command(async)]
+pub fn list_styles() -> Vec<StyleView> {
+    lumagraft_core::styles::STYLES
+        .iter()
+        .map(|s| StyleView { id: s.id.into(), name: s.name.into(), blurb: s.blurb.into(), swatch: data_url(192, 108, &s.swatch(192, 108)) })
+        .collect()
+}
+
+#[tauri::command(async)]
+pub fn set_style(state: tauri::State<AppState>, id: Option<String>) -> Result<(), String> {
+    lock(&state).set_style(id)
 }
 
 #[tauri::command(async)]
@@ -791,6 +838,16 @@ mod tests {
         assert_eq!(est.label, "Estimate");
         assert!(!est.meets_thresholds && est.score <= 60.0);
         assert_eq!(est.exposure_stops, 0.0, "from the look alone nothing is guessed");
+        // A built-in look instead of the reference: an exact fit of that look.
+        assert!(s.set_style(Some("nope".into())).is_err());
+        s.set_style(Some("warm-print".into())).unwrap();
+        let built = s.run(opts).unwrap();
+        assert_eq!(built.style.as_deref(), Some("Warm Print"));
+        assert_eq!(built.mode, "paired");
+        assert!(built.meets_thresholds, "built-in looks are reproduced exactly: mean {}", built.mean);
+        assert_eq!(built.exposure_stops, 0.0, "no scene to match exposure to");
+        s.set_style(None).unwrap();
+        assert_eq!(list_styles().len(), 8);
         // The person's own fix: +1 stop and a white pick.
         let fixed = s.run(MatchOptions { fix_stops: 1.0, fix_white: Some([0.5, 0.5, est.preview.time]), ..opts }).unwrap();
         assert!((fixed.exposure_stops - 1.0).abs() < 1e-9 && fixed.wb_red > 0.0 && fixed.wb_blue > 0.0);

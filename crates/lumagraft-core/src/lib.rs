@@ -18,5 +18,6 @@ pub mod nodes;
 pub mod normalize;
 pub mod session;
 pub mod shotmatch;
+pub mod styles;
 pub mod synth;
 pub mod transfer;

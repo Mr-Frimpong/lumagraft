@@ -307,3 +307,11 @@ once log footage is on a Rec.709 timeline), 100 % the full match. It lives in
 the model, so every export and the Resolve node split follow it without
 separate code. Blending against the log picture would be meaningless (flat
 grey), and blending in the working space would shift exposure, not strength.
+
+**D47. Built-in looks are fitted, not special-cased.** A look is a function
+from scene light to display; Lumagraft renders it on synthetic scenes
+(general, warm interior, day exterior) and fits it like a reference with its
+ungraded clip. One code path for everything after that. Exposure and white
+balance are not auto-matched for a built-in look (there is no real scene to
+match to); the person's own fix applies. No third-party looks are copied:
+the names are generic and the parameters are our own.

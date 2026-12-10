@@ -8,7 +8,8 @@ no upload, no internet connection needed.
 
 ## How it works
 
-1. Drop the look you like: a graded clip, a frame grab or a photo.
+1. Drop the look you like: a graded clip, a frame grab or a photo. No
+   reference? Pick one of the built-in looks instead.
 2. Drop your footage: one clip or a whole scene.
    Clip too dark, too bright or off-colour? Under the preview, set the
    exposure and click "Pick white / grey" on something white or grey: it is

@@ -22,6 +22,12 @@
     <section class="slot" data-role="reference" tabindex="0">
       <div class="drop"><div class="drop-empty"><strong>Drop the look here</strong><span>video or still, or click to choose</span></div></div>
     </section>
+    <section class="style-chosen hidden" id="style-chosen" aria-label="Built-in look">
+      <img id="style-swatch" alt="">
+      <div><b id="style-name"></b><span id="style-blurb"></span>
+        <div class="style-acts"><button class="linkish" id="btn-style-change">Change</button><button class="linkish" id="btn-style-clear">Use a reference instead</button></div></div>
+    </section>
+    <button class="linkish add-source" id="btn-pick-style">No reference? Pick a built-in look</button>
     <button class="linkish add-source" id="btn-add-source">Have the same clip before grading? Add it for an exact copy</button>
     <section class="slot optional hidden" data-role="source" tabindex="0">
       <div class="slot-head"><h2>Same clip, before grading</h2><button class="linkish" id="btn-hide-source">Hide</button></div>

@@ -212,6 +212,16 @@ Space Transform, 3 Primary Color Correction, 4 Gradient Power Windows,
     `--strength 80`. His LUTs are his product and are not copied; to match
     his look, drop a frame grab from one of his videos as the look you like.
 
+25. **Built-in looks** (done, D47). After looking at HueCraft (paid film-print
+    looks, DCTLs, PowerGrade node systems), you chose "both, looks first".
+    Eight starting looks of our own, written from scratch as plain
+    parameters: Clean Creator, Warm Print, Teal & Amber, Soft Muted, Golden
+    Hour, Moody Cool, Vivid Slide, Black & White. In the app: "No reference?
+    Pick a built-in look". CLI: `--style warm-print`. Each is turned into a
+    model by the exact (paired) fit, so the fix bar, look strength, Resolve
+    nodes and every export work the same; all eight reproduce within mean ΔE
+    1.0 / p99 2.0 (unit test). Next: halation and grain.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,

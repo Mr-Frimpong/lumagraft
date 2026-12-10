@@ -19,6 +19,8 @@ pub fn run() {
             api::match_now,
             api::preview_at,
             api::set_strength,
+            api::list_styles,
+            api::set_style,
             api::export_bundle,
             api::self_test,
             api::tool_status,

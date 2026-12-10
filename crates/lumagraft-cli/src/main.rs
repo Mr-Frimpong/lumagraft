@@ -30,6 +30,8 @@ USAGE
 MATCH OPTIONS
   --target CLIP             the clip (or still) to grade
   --reference GRADED        the graded clip (or still) whose look to copy
+  --style ID                use a built-in look instead of a reference: clean, warm-print,
+                            teal-amber, soft-muted, golden-hour, moody-cool, vivid-slide, mono
   --reference-source CLIP   the same reference BEFORE grading (enables exact, paired matching)
   --target-space ID         override detection, e.g. slog3-sgamut3cine (see `presets`)
   --source-space ID         format of --reference-source
@@ -173,21 +175,35 @@ fn resolve_space(label: &str, info: &media::ClipInfo, override_id: Option<&Strin
 fn cmd_match(args: &[String]) -> Result<(), String> {
     let (f, _) = parse_flags(args)?;
     let target = PathBuf::from(f.get("--target").ok_or("--target is required")?);
-    let reference = PathBuf::from(f.get("--reference").ok_or("--reference is required")?);
+    let style = match f.get("--style") {
+        Some(id) => Some(lumagraft_core::styles::style(id).ok_or_else(|| format!("unknown look '{id}' (one of: {})", lumagraft_core::styles::STYLES.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")))?),
+        None => None,
+    };
+    let reference = PathBuf::from(match (f.get("--reference"), style) {
+        (Some(r), _) => r.clone(),
+        (None, Some(st)) => st.id.to_string(),
+        (None, None) => return Err("--reference (or --style) is required".into()),
+    });
     let out = PathBuf::from(f.get("--out").ok_or("--out is required")?);
     let frames: usize = f.get("--frames").map(|s| s.parse().map_err(|_| "--frames needs a number")).transpose()?.unwrap_or(5);
     let tools = Tools::locate()?;
 
     let tinfo = media::probe(&tools, &target)?;
-    let rinfo = media::probe(&tools, &reference)?;
     let tspace = resolve_space("Target", &tinfo, f.get("--target-space"), f.get("--target-range"), None)?;
+    let tsize = media::analysis_size(&tinfo, 640);
+    let tpix = media::read_samples(&tools, &tinfo, &media::sample_times(&tinfo, frames), tsize)?;
+
+    let (rpix, display, spix, src_space) = if let (Some(st), None) = (style, f.get("--reference")) {
+        println!("  look      : {} (built in)", st.name);
+        let (src, space, graded) = st.reference_pair();
+        (graded, ColorSpace::rec709(), src, Some(space))
+    } else {
+    let rinfo = media::probe(&tools, &reference)?;
     let display = resolve_space("Reference (graded)", &rinfo, f.get("--display"), None, Some("rec709"))?;
     if !display.curve.is_display() {
         return Err("the graded reference must be in a display format (rec709, srgb, p3d65...)".into());
     }
 
-    let tsize = media::analysis_size(&tinfo, 640);
-    let tpix = media::read_samples(&tools, &tinfo, &media::sample_times(&tinfo, frames), tsize)?;
     let rsize = media::analysis_size(&rinfo, 640);
     let rtimes = media::sample_times(&rinfo, frames);
     let rpix = media::read_samples(&tools, &rinfo, &rtimes, rsize)?;
@@ -206,6 +222,8 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
         spix = media::read_samples(&tools, &sinfo, &rtimes, rsize)?;
         src_space = Some(sspace);
     }
+        (rpix, display, spix, src_space)
+    };
 
     let req = MatchRequest {
         target: &tpix,
@@ -213,7 +231,7 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
         reference: &rpix,
         display,
         reference_source: src_space.map(|s| (spix.as_slice(), s)),
-        normalize: NormalizeOptions { exposure: !f.contains_key("--no-exposure"), white_balance: !f.contains_key("--no-white-balance"), max_stops: 3.0 },
+        normalize: NormalizeOptions { exposure: style.is_none() && !f.contains_key("--no-exposure"), white_balance: style.is_none() && !f.contains_key("--no-white-balance"), max_stops: 3.0 },
         protect_skin: !f.contains_key("--no-skin"),
         lut_size: 33, fix: None,
     };

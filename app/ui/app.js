@@ -36,7 +36,8 @@ function renderSlot(role) {
   const c = state.clips[role];
   const drop = el.querySelector(".drop");
   if (role === "source") el.classList.toggle("hidden", !c && !state.showSource);
-  $("btn-add-source").classList.toggle("hidden", !!c || !!state.showSource);
+  $("btn-add-source").classList.toggle("hidden", !!state.clips.source || !!state.showSource || !!state.style);
+  $("btn-pick-style").classList.toggle("hidden", !!state.style || !!state.clips.reference);
   $("btn-add-more").classList.toggle("hidden", !state.clips.target);
   if (!c) {
     el.classList.remove("filled");
@@ -200,8 +201,49 @@ function clearMatch() {
 
 function ready() {
   const { reference, target, source } = state.clips;
+  if (state.style) return !!(target && target.presetId);
   return reference && target && reference.presetId && target.presetId && (!source || source.presetId);
 }
+
+// ---------- built-in looks ----------
+
+function renderStyle() {
+  const st = state.style;
+  $("style-chosen").classList.toggle("hidden", !st);
+  document.querySelector('[data-role="reference"]').classList.toggle("hidden", !!st);
+  $("btn-pick-style").classList.toggle("hidden", !!st || !!state.clips.reference);
+  if (st) {
+    $("style-swatch").src = st.swatch;
+    $("style-name").textContent = st.name;
+    $("style-blurb").textContent = st.blurb;
+    $("btn-add-source").classList.add("hidden");
+  }
+}
+
+async function pickStyle() {
+  if (!state.styles) state.styles = await invoke("list_styles");
+  openDialog("Built-in looks", `<p class="hint-l">Our own starting looks. Pick one, then fix your footage and set the strength.</p>
+    <div class="style-grid">${state.styles.map((s) => `<button class="style-card${state.style && state.style.id === s.id ? " on" : ""}" data-style="${esc(s.id)}"><img src="${s.swatch}" alt=""><b>${esc(s.name)}</b><span>${esc(s.blurb)}</span></button>`).join("")}</div>`);
+  document.querySelectorAll("[data-style]").forEach((b) => b.addEventListener("click", async () => {
+    const st = state.styles.find((x) => x.id === b.dataset.style);
+    try {
+      await invoke("set_style", { id: st.id });
+      state.style = st;
+      $("dlg").close();
+      renderStyle();
+      await maybeMatch();
+    } catch (e) { toast(String(e), true); }
+  }));
+}
+$("btn-pick-style").addEventListener("click", pickStyle);
+$("btn-style-change").addEventListener("click", pickStyle);
+$("btn-style-clear").addEventListener("click", async () => {
+  await invoke("set_style", { id: null });
+  state.style = null;
+  renderStyle();
+  renderSlot("reference");
+  await maybeMatch();
+});
 
 function currentFix() {
   const t = state.clips.target;
@@ -229,7 +271,7 @@ function syncFix() {
   $("split").classList.toggle("picking", state.picking);
   $("fix-note").textContent = state.picking ? "" : (f.white || f.stops !== 0)
     ? "Fixed before the look. In Resolve this is the Exposure + White Balance node."
-    : (state.match && state.match.mode !== "paired" ? "Clip too dark, bright or off-colour? Fix it here first for a better match." : "");
+    : (state.match && (state.match.mode !== "paired" || state.match.style) ? "Clip too dark, bright or off-colour? Fix it here first for a better match." : "");
 }
 
 function setFix(change) {
@@ -312,11 +354,11 @@ function renderMatch() {
   showPreview(m.preview);
   const cls = { "Exact match": "exact", "Close match": "close", "Approximate": "approx", "Estimate": "estimate", "Weak": "weak" }[m.label] || "approx";
   const paired = m.mode === "paired";
-  const verdict = paired
+  const verdict = m.style ? `Built-in look: ${m.style}. Set the strength below, then apply it.` : paired
     ? (m.meetsThresholds ? `An exact copy of the grade: average difference ΔE ${fmt(m.mean)}, too small to see.` : `Close, but outside the exact-copy limits (ΔE ${fmt(m.mean)}).`)
     : "Matched from the look alone, so it is a close estimate. Add the same clip before grading for an exact copy.";
   $("quality").innerHTML = `
-    <div class="q-top"><span class="q-label ${cls}">${esc(m.label)}</span><button class="linkish" id="btn-report">Details</button></div>
+    <div class="q-top"><span class="q-label ${m.style ? "exact" : cls}">${esc(m.style ? "Built-in look" : m.label)}</span><button class="linkish" id="btn-report">Details</button></div>
     <div class="q-line">${esc(verdict)}</div>`;
   $("btn-report").addEventListener("click", () => openDialog("Match details", `
     <div class="q-grid">
@@ -464,6 +506,12 @@ $("btn-accuracy").addEventListener("click", async () => {
     await invoke("tool_status");
     for (const [role, path] of await invoke("launch_files")) {
       state.busy = false;
+      if (role === "style") {
+        state.styles = await invoke("list_styles");
+        state.style = state.styles.find((x) => x.id === path) || null;
+        if (state.style) { await invoke("set_style", { id: path }); renderStyle(); }
+        continue;
+      }
       if (role === "source") state.showSource = true;
       await loadClip(role, path);
     }
