@@ -243,3 +243,31 @@ project drafts, and its LUT storage is undocumented; writing to them could
 damage a project and cannot be tested here. Lumagraft keeps the LUT in a fixed
 folder and opens it in Finder or Explorer.
 
+**D39. Premiere panel installed with Adobe's UPIA.** Adobe documents
+UnifiedPluginInstallerAgent (`--install` on macOS, `/install` on Windows) for
+installing a .ccx outside the marketplace; Creative Cloud puts it on every
+machine with Premiere. If it is missing or refuses, the app shows the one
+manual step (double-click the .ccx).
+
+**D40. Reference-only matching chooses between full transport and a
+content-robust transfer.** The robust transfer keeps the grade's neutral tint
+per lightness band and one saturation factor, read from the least saturated
+pixels, which are greys in almost any scene. A sliced Wasserstein distance after
+that transfer decides: under 3.5 the scenes count as alike (full transport),
+over 5.5 as different (robust only), blended in between. Thresholds come from
+measurements (alike 0.7-2.9, different 5.2-15.4). Lightness is only treated as
+part of the look when the two pictures' mid-tones are within L* 10; otherwise
+the footage keeps its own key (night footage with a day look stayed at ΔE 3.7
+instead of 27).
+
+**D41. Skin keeps its own complexion.** Matching skin to the reference's skin
+moved one person's complexion toward another's. Skin pixels now get only the
+grade's tint, saturation and contrast. Light / medium / dark skin from a
+medium-skin reference: ΔE 3.6 / 2.1 / 4.3 (was 7.9 / 1.2 / 4.4). Fairer across
+skin tones, at a small cost when the reference has the same skin.
+
+**D42. LUTs of 33 points or fewer are fitted, not sampled.** Twelve rounds of
+least-squares back-projection over a lattice twice as fine make the
+interpolated LUT follow the look between nodes. CapCut keeps its 33-point file
+and now lands within the target like the 65-point ones.
+

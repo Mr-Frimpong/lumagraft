@@ -6,6 +6,16 @@ no upload, no internet connection needed.
 
 ![Lumagraft](docs/app-screenshot.png)
 
+## How it works
+
+1. Drop the look you like: a graded clip, a frame grab or a photo.
+2. Drop your footage: one clip or a whole scene.
+3. Check the before / after, then click DaVinci Resolve, Premiere Pro or
+   CapCut. Keep editing and export as usual.
+
+Tested in 65 scenarios (cameras, light, skin tones, extreme looks, each
+editor): see [docs/SCENARIOS.md](docs/SCENARIOS.md).
+
 ## What it does
 
 1. Drop in a **reference** (the graded clip or still whose look you want) and a
@@ -46,6 +56,16 @@ They are not yet signed by Apple or Microsoft. The first time:
 - **macOS**: open Lumagraft once, close the warning, then go to System Settings >
   Privacy & Security and click Open Anyway next to Lumagraft.
 - **Windows**: on the SmartScreen warning, click More info > Run anyway.
+
+## How it works
+
+1. Drop the look you like: a graded clip, a frame grab or a photo.
+2. Drop your footage: one clip or a whole scene.
+3. Check the before / after, then click DaVinci Resolve, Premiere Pro or
+   CapCut. Keep editing and export as usual.
+
+Tested in 65 scenarios (cameras, light, skin tones, extreme looks, each
+editor): see [docs/SCENARIOS.md](docs/SCENARIOS.md).
 
 ## What it does
 

@@ -121,6 +121,37 @@ Shot Match and Premiere Color Match do, written from scratch (D34).
     Resolve, Match more shots (add files or get clips from Resolve, then apply
     all in Resolve), Show the CapCut LUT after export.
 
+**Direction from you, 2026-12-10: "make color grading simple for video
+editors: see a grade they like, match it with their footage, apply it in their
+editing software directly, and then continue to export". Then: "run tests
+with different scenarios".**
+
+16. **One click per editor** (done, app test). "DaVinci Resolve", "Premiere
+    Pro" and "CapCut" buttons write into `Movies/Lumagraft` (Mac) or
+    `Videos\Lumagraft` (Windows) without asking for a folder, then: Resolve
+    applies the grade to the selected clips; Premiere gets the LUT installed and
+    the panel installed by Adobe's own installer (UPIA, D39); CapCut gets the
+    LUT shown in Finder/Explorer. "Save to a folder" stays as a small link.
+17. **Several clips at once** (done). Drop a whole scene: the first clip is
+    previewed and matched to the look; the rest are matched to it, then get the
+    look, and go to the editor together.
+18. **Three-step screen** (done, screenshots checked). 1 The look you like,
+    2 Your footage, 3 Apply it. The ungraded-reference slot is behind a link,
+    camera formats show as one line unless Lumagraft is unsure, the match
+    options moved to Settings, the quality panel is one sentence with Details.
+19. **Look from a different scene** (done, D40). Copying the reference's
+    whole colour distribution also copied its content (an orange room turned
+    a blue sky orange: ΔE 11-33). Now Lumagraft measures how alike the two
+    scenes are and, when they differ, copies only what a grade does to every
+    scene. Different scenes: ΔE 0.6-7.9 (median 3.7). Alike scenes unchanged.
+20. **Scenario tests** (done, 65 cases, `docs/SCENARIOS.md`). Every exact-mode
+    case passes the target (mean < 1, p99 < 2), including all 16 camera formats,
+    night and mixed light, three skin tones, four extreme looks, wrong exposure
+    and white balance, and each editor's LUT. They found and fixed: night
+    footage brightened by a day look, skin tone pulled toward the reference
+    person's (D41), and CapCut's 33-point LUT missing the target on a hard look
+    (D42).
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,
@@ -138,4 +169,7 @@ Shot Match and Premiere Color Match do, written from scratch (D34).
 - CapCut was not tested; its menu names come from public guides.
 - No one has installed and clicked through the Mac or Windows app yet (step 9).
 - CapCut LUT import is a desktop feature; the mobile and web apps may not offer it.
+- From a graded picture alone, very strong tone looks are under-copied:
+  day-for-night ΔE about 14, noir about 5 (alike scenes) to 9. The app says
+  so and asks for the look's ungraded clip, which makes it exact.
 - HDR (PQ, HLG) and RAW formats (BRAW, R3D, ARRIRAW) are not supported.
