@@ -63,6 +63,13 @@ class Item:
         self.versions[n] = {"lut": None}
         return True
     def GetNodeGraph(self): return Graph(self)
+    def SetCDL(self, cdl):
+        v = self.versions[self.current]
+        i = cdl["NodeIndex"]
+        if not 1 <= i <= len(v.get("nodes", [])):
+            return False
+        v["nodes"][i - 1]["cdl"] = dict(cdl)
+        return True
     def GetSourceStartFrame(self): return 10
     def GetSourceEndFrame(self): return 99
 
@@ -164,30 +171,64 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual(len(text), 2, "only the selected clip")
 
 
-    def test_node_tree_from_saved_template(self):
+    def cube(self, name):
+        p = os.path.join(self.tmp, name)
+        open(p, "w").write("LUT_3D_SIZE 2\n")
+        return p
+
+    def test_editable_nodes_from_saved_template(self):
         bridge = os.environ["LUMAGRAFT_BRIDGE_DIR"]
-        # Save a template from a clip with 8 unlabelled nodes, one labelled by the user.
+        # Save a template from a clip with 9 unlabelled nodes, one labelled by the user.
         hero = Item("A001", self.media)
-        hero.versions["Version 1"]["nodes"] = [{"lut": None, "label": ""} for _ in range(8)]
+        hero.versions["Version 1"]["nodes"] = [{"lut": None, "label": ""} for _ in range(9)]
         hero.versions["Version 1"]["nodes"][3]["label"] = "Sky window"
         run_bridge(Resolve([hero]), "template")
-        self.assertTrue(os.path.isfile(os.path.join(bridge, "node-template.drx")))
         labels = open(os.path.join(bridge, "node-template.drx")).read().splitlines()
-        self.assertEqual(labels[1], "Lumagraft Balance (CST)")
-        self.assertEqual(labels[3], "Sky window", "the user's own labels are kept")
-        self.assertEqual(labels[7], "Lumagraft Look")
-        # Apply with split LUTs: balance and look land on their nodes.
-        bal = os.path.join(self.tmp, "bal.cube"); open(bal, "w").write("LUT_3D_SIZE 2\n")
-        look = os.path.join(self.tmp, "look.cube"); open(look, "w").write("LUT_3D_SIZE 2\n")
+        self.assertEqual(labels, ["Camera to ACEScct (CST)", "Exposure + White Balance", "Contrast + Saturation", "Sky window",
+                                  "Diffusion + Halation", "Haze + Flare", "Curves", "Look", "Output (Rec.709)"])
+        self.assertNotIn("two LUTs", open(os.path.join(bridge, "template-result.txt")).read())
+        grade = os.path.join(self.tmp, "m.lgrade")
+        with open(grade, "w") as f:
+            f.write("# g\n")
+            f.write("cst\tlut\t%s\nlook\tlut\t%s\noutput\tlut\t%s\n" % (self.cube("m_cst.cube"), self.cube("m_look.cube"), self.cube("m_output.cube")))
+            f.write("balance\tcdl\t1 1 1\t0.02 0 -0.03\t1 1 1\t1.0\n")
+            f.write("contrast\tcdl\t1.2 1.2 1.2\t-0.08 -0.08 -0.07\t0.95 0.95 0.95\t1.1\n")
         b = Item("B002", "b", selected=True)
-        self.job(["*\t" + self.lut + "\t" + bal + "\t" + look])
+        self.job(["*\t" + self.lut + "\t" + self.cube("bal.cube") + "\t" + self.cube("look.cube") + "\t" + grade])
         run_bridge(Resolve([b]), "apply")
         nodes = b.versions["Lumagraft"]["nodes"]
-        self.assertEqual(len(nodes), 8)
+        self.assertEqual(len(nodes), 9)
+        self.assertTrue(nodes[0]["lut"].endswith("m_cst.cube") and nodes[0]["lut"].startswith(self.lutroot))
+        self.assertEqual(nodes[1]["cdl"]["Offset"], "0.02 0 -0.03")
+        self.assertEqual(nodes[2]["cdl"]["Slope"], "1.2 1.2 1.2")
+        self.assertAlmostEqual(nodes[2]["cdl"]["Saturation"], 1.1)
+        self.assertTrue(nodes[7]["lut"].endswith("m_look.cube"))
+        self.assertTrue(nodes[8]["lut"].endswith("m_output.cube"))
+        self.assertTrue(all(n["lut"] is None and "cdl" not in n for n in nodes[3:7]), "creative nodes left empty")
+        self.assertIn("editable nodes", open(os.path.join(bridge, "result.txt")).read())
+
+    def test_older_template_gets_two_luts(self):
+        bridge = os.environ["LUMAGRAFT_BRIDGE_DIR"]
+        with open(os.path.join(bridge, "node-template.drx"), "w") as f:
+            f.write("\n".join(["Input", "Lumagraft Balance (CST)", "Primaries", "Windows", "Curves", "Lumagraft Look"]))
+        grade = os.path.join(self.tmp, "m.lgrade")
+        open(grade, "w").write("look\tlut\t%s\n" % self.cube("m_look.cube"))
+        b = Item("B002", "b", selected=True)
+        self.job(["*\t" + self.lut + "\t" + self.cube("bal.cube") + "\t" + self.cube("look.cube") + "\t" + grade])
+        run_bridge(Resolve([b]), "apply")
+        nodes = b.versions["Lumagraft"]["nodes"]
+        self.assertEqual(len(nodes), 6)
         self.assertTrue(nodes[1]["lut"].endswith("bal.cube"))
-        self.assertTrue(nodes[7]["lut"].endswith("look.cube"))
-        self.assertTrue(all(n["lut"] is None for i, n in enumerate(nodes) if i not in (1, 7)), "creative nodes left empty")
+        self.assertTrue(nodes[5]["lut"].endswith("look.cube"))
         self.assertIn("node tree", open(os.path.join(bridge, "result.txt")).read())
+
+    def test_small_template_labels(self):
+        hero = Item("A001", self.media)
+        hero.versions["Version 1"]["nodes"] = [{"lut": None, "label": ""} for _ in range(3)]
+        run_bridge(Resolve([hero]), "template")
+        bridge = os.environ["LUMAGRAFT_BRIDGE_DIR"]
+        self.assertEqual(open(os.path.join(bridge, "node-template.drx")).read().splitlines(), ["Lumagraft Balance", "Node 2", "Look"])
+        self.assertIn("9 nodes", open(os.path.join(bridge, "template-result.txt")).read())
 
     def test_template_needs_more_than_one_node(self):
         run_bridge(Resolve([Item("A001", self.media)]), "template")

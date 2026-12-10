@@ -82,6 +82,11 @@ editor): see [docs/SCENARIOS.md](docs/SCENARIOS.md).
   to match. Needs Preferences > System > General > External scripting: Local
   (Resolve Studio); otherwise Workspace > Scripts > "Lumagraft - Apply Grade"
   does the same. Exports also include a PowerGrade script, a DCTL and a `.cube`.
+  **Editable nodes**: once, on any clip press Alt+S 8 times (9 nodes) and run
+  Workspace > Scripts > "Lumagraft - Save Node Template". After that every
+  clip gets the match as nodes you can change: CST, Exposure + White Balance
+  and Contrast + Saturation on the wheels, Windows, Diffusion + Halation,
+  Haze + Flare, Curves, Look, Output (Rec.709).
 - **Premiere Pro**: a `.cube` that Lumagraft installs into Premiere's LUT list,
   plus a helper panel. Set the LUT by hand on one clip, click Learn, then Apply
   puts it on every selected clip. Premiere's plugin API cannot pick a LUT by

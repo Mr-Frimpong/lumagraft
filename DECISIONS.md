@@ -279,3 +279,14 @@ used to check the new calls live. Node trees come from a saved PowerGrade
 template because the API has no call to add nodes; labels in the template
 ("Balance"/"CST", "Look"/"LUT") tell Lumagraft where its two LUTs go.
 
+**D44. Editable nodes: CDL wheels plus a residual look LUT.** Resolve's
+scripting can set a node's LUT and its ASC CDL (SetCDL), nothing else, so the
+editable parts are CDL values: exposure and white balance as ACEScct offsets
+(log2(gain)/17.52, exact above the ACEScct toe), contrast around mid grey,
+tint, power and saturation fitted by coordinate descent to the look. The look
+LUT is solved as Output⁻¹ ∘ look ∘ (CDLs undone, true gains applied), so the
+chain equals the single LUT when nothing is changed. Saturation is held to
+0.5-1.6, contrast 0.6-1.7 and power 0.7-1.4: at saturation near 0 (noir) the
+look LUT had to undo a divide by almost zero and p99 reached 2.21; with the
+limits it is 0.42. The working space is ACEScct because that is where Resolve
+colourists expect wheels and creative nodes to sit.

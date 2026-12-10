@@ -9,20 +9,25 @@ there by Lumagraft), or let Lumagraft run it with Resolve's own Python when
 Preferences > System > General > External scripting is set to Local (Studio).
 
 Job file (written by Lumagraft): one line per clip, tab separated:
-    <media file path or *>  <LUT>  [<balance LUT>  <look LUT>]
+    <media file path or *>  <LUT>  [<balance LUT>  <look LUT>  [<node grade>]]
 "*" means "the selected clips" (or the clip under the playhead if none are selected).
 <LUT> does everything in one node. The optional pair splits it: the balance LUT
-(camera, exposure and white balance) and the look LUT, for a node tree.
+(camera, exposure and white balance) and the look LUT. The node grade (.lgrade)
+is the same grade as editable nodes: one line per role (cst, balance, contrast,
+look, output), then "lut <path>" or "cdl <slope> <offset> <power> <saturation>".
 
 Each graded clip gets a new local colour version named "Lumagraft", so the
 clip's existing grade stays in its previous version.
 
 Node tree: if a node template has been saved ("Lumagraft - Save Node Template",
-a PowerGrade .drx in Lumagraft's folder), each clip gets that tree first. The
-balance LUT goes on the node whose label mentions "Balance" or "CST" (else the
-first), the look LUT on the node whose label mentions "Look" or "LUT" (else the
-last). Every other node is left as it is in the template, for your own work:
-windows, diffusion, halation, haze, curves. Resolve's scripting cannot add
+a PowerGrade .drx in Lumagraft's folder), each clip gets that tree first. When it
+has a node for each role (found by label: "Camera to ACEScct (CST)", "Exposure +
+White Balance", "Contrast + Saturation", "Look", "Output"), the match goes in as
+editable nodes: LUTs for the colour-space steps and the look, ASC CDL values on
+the wheels for exposure, white balance, contrast and saturation. With an older
+template it falls back to two LUTs (the node labelled "Balance" or "CST", and
+"Look" or "LUT"). Every other node is left as it is in the template, for your own
+work: windows, diffusion, halation, haze, curves. Resolve's scripting cannot add
 nodes, which is why the tree comes from a template you make once.
 """
 
@@ -33,9 +38,14 @@ import time
 VERSION_NAME = "Lumagraft"
 NODE_LABEL = "Lumagraft"
 TEMPLATE = "node-template.drx"
-# Labels given to unlabelled nodes when a template is saved: a common finishing
-# order (input, colour space and balance, primaries, windows, texture, curves, look).
-PLAN = ["Input", "Lumagraft Balance (CST)", "Primaries", "Windows", "Diffusion + Halation", "Haze + Flare", "Curves", "Lumagraft Look"]
+# Labels given to unlabelled nodes when a template is saved: a common ACEScct
+# finishing order. Lumagraft fills the five roles; the rest are yours.
+PLAN = ["Camera to ACEScct (CST)", "Exposure + White Balance", "Contrast + Saturation", "Windows",
+        "Diffusion + Halation", "Haze + Flare", "Curves", "Look", "Output (Rec.709)"]
+CREATIVE = PLAN[3:7]
+# How Lumagraft finds each role's node: words in its label.
+ROLES = [("cst", ("cst", "camera to", "input")), ("balance", ("exposure", "white balance", "balance")),
+         ("contrast", ("contrast", "saturation")), ("look", ("look",)), ("output", ("output", "display"))]
 
 
 def bridge_dir():
@@ -98,13 +108,41 @@ def read_job(path):
             parts = line.split("\t")
             if len(parts) >= 2 and parts[1]:
                 split = (parts[2], parts[3]) if len(parts) >= 4 and parts[2] and parts[3] else None
-                rules.append((parts[0], parts[1], split))
+                grade = parts[4] if len(parts) >= 5 and parts[4] else None
+                rules.append((parts[0], parts[1], split, grade))
     return rules
+
+
+def read_grade(path):
+    """A .lgrade file: {role: ("lut", path) or ("cdl", slope, offset, power, saturation)}."""
+    grade = {}
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) >= 3 and not parts[0].startswith("#"):
+                grade[parts[0]] = tuple(parts[1:])
+    return grade
+
+
+def plan_labels(n):
+    """Labels for an n-node template: the three first roles, creative nodes, look, output."""
+    if n < len(ROLES):
+        return ["Lumagraft Balance"] + ["Node %d" % i for i in range(2, n)] + ["Look"]
+    middle = CREATIVE + ["Node %d" % i for i in range(8, n + 4)]
+    return PLAN[:3] + middle[:n - 5] + ["Look", "Output (Rec.709)"]
 
 
 def template_path():
     p = os.path.join(bridge_dir(), TEMPLATE)
     return p if os.path.isfile(p) else None
+
+
+def role_nodes(graph, n):
+    """{role: node index} when every role has its own node, else None."""
+    at = {role: find_node(graph, n, words, None) for role, words in ROLES}
+    if None in at.values() or len(set(at.values())) != len(at):
+        return None
+    return at
 
 
 def find_node(graph, n, words, default):
@@ -144,10 +182,11 @@ def media_path(item):
         return ""
 
 
-def apply_lut(item, lut, split=None, template=None):
-    """New local version, then either the node template with the balance and look
-    LUTs on their nodes, or the single LUT on node 1. LUTs must already be in
-    Resolve's LUT folder (see install_lut). Returns (error or None, how)."""
+def apply_lut(item, lut, split=None, template=None, grade=None):
+    """New local version, then the node template with the match as editable nodes
+    (grade), or with the balance and look LUTs on their nodes (split), or else the
+    single LUT on node 1. LUTs must already be in Resolve's LUT folder (see
+    install_lut); grade LUT entries carry those paths. Returns (error or None, how)."""
     try:
         if not item.LoadVersionByName(VERSION_NAME, 0):
             item.AddVersion(VERSION_NAME, 0)
@@ -157,6 +196,22 @@ def apply_lut(item, lut, split=None, template=None):
     graph = item.GetNodeGraph()
     if not graph:
         return "this clip has no colour node graph", ""
+    if template and grade and graph.ApplyGradeFromDRX(template, 0):
+        n = graph.GetNumNodes() or 1
+        at = role_nodes(graph, n)
+        if at:
+            ok = True
+            for role, entry in grade.items():
+                if role not in at:
+                    continue
+                if entry[0] == "lut":
+                    ok = ok and bool(graph.SetLUT(at[role], entry[1]))
+                elif entry[0] == "cdl" and len(entry) >= 5:
+                    ok = ok and bool(item.SetCDL({"NodeIndex": at[role], "Slope": entry[1], "Offset": entry[2],
+                                                  "Power": entry[3], "Saturation": float(entry[4])}))
+            if ok:
+                return None, "editable nodes: " + ", ".join("%s on %d" % (r, at[r]) for r, _ in ROLES) + " of %d" % n
+        graph.ResetAllGrades()
     if template and split:
         if graph.ApplyGradeFromDRX(template, 0):
             n = graph.GetNumNodes() or 1
@@ -188,10 +243,11 @@ def save_template(resolve):
     graph = item.GetNodeGraph()
     n = graph.GetNumNodes() if graph else 0
     if n < 2:
-        return "This clip has %d node. Add the nodes you want first (Alt+S adds one in a row; for the usual tree add 7), then run this again." % n
+        return "This clip has %d node. Add the nodes you want first (press Alt+S 8 times for the full 9-node tree), then run this again." % n
+    labels = plan_labels(n)
     for i in range(1, n + 1):
         if not (graph.GetNodeLabel(i) or ""):
-            graph.SetNodeLabel(i, PLAN[i - 1] if i <= len(PLAN) and i < n else ("Lumagraft Look" if i == n else "Node %d" % i))
+            graph.SetNodeLabel(i, labels[i - 1])
     gallery = project.GetGallery()
     album = gallery.GetCurrentStillAlbum() if gallery else None
     still = timeline.GrabStill()
@@ -214,7 +270,8 @@ def save_template(resolve):
         except OSError:
             pass
     labels = [graph.GetNodeLabel(i) or "" for i in range(1, n + 1)]
-    return "Saved a %d-node template: %s." % (n, ", ".join(labels))
+    note = "" if role_nodes(graph, n) else " It has no node for each of Lumagraft's steps, so the match goes in as two LUTs; with 9 nodes it goes in as editable nodes."
+    return "Saved a %d-node template: %s.%s" % (n, ", ".join(labels), note)
 
 
 def apply_job(resolve, rules):
@@ -222,8 +279,8 @@ def apply_job(resolve, rules):
     timeline = project.GetCurrentTimeline() if project else None
     if not timeline:
         return ["Open a timeline first."], 0
-    by_path = {norm(p): (lut, split) for p, lut, split in rules if p != "*"}
-    star = [(lut, split) for p, lut, split in rules if p == "*"]
+    by_path = {norm(p): (lut, split, grade) for p, lut, split, grade in rules if p != "*"}
+    star = [(lut, split, grade) for p, lut, split, grade in rules if p == "*"]
     targets = []
     if star:
         sel = timeline.GetSelectedClips() or []
@@ -253,7 +310,27 @@ def apply_job(resolve, rules):
                     installed[lut] = e
         return installed[lut]
 
-    for item, (lut, split) in targets:
+    grades = {}
+
+    def load_grade(path):
+        """The grade with its LUTs placed in Resolve's LUT folder, or None."""
+        if path not in grades:
+            g = None
+            try:
+                g = read_grade(path)
+                for role, entry in list(g.items()):
+                    if entry[0] == "lut":
+                        where = place(entry[1])
+                        if isinstance(where, Exception):
+                            g = None
+                            break
+                        g[role] = ("lut", where)
+            except (IOError, OSError):
+                g = None
+            grades[path] = g
+        return grades[path]
+
+    for item, (lut, split, grade_path) in targets:
         where = place(lut)
         name = item.GetName() or "clip"
         if isinstance(where, Exception):
@@ -264,7 +341,8 @@ def apply_job(resolve, rules):
             a, b = place(split[0]), place(split[1])
             if not isinstance(a, Exception) and not isinstance(b, Exception):
                 pair = (a, b)
-        err, how = apply_lut(item, where, pair, template)
+        grade = load_grade(grade_path) if template and grade_path else None
+        err, how = apply_lut(item, where, pair, template, grade)
         if err:
             log.append("%s: %s" % (name, err))
         else:

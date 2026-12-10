@@ -131,6 +131,24 @@ fn via_cube(model: &LookModel, space: ColorSpace, gains: Vec3, size: usize, tgt:
     tgt.iter().map(|p| lut.apply(*p)).collect()
 }
 
+/// The match as Resolve's editable node tree: LUTs through .cube text, CDL values
+/// through the 6-decimal text the bridge passes to SetCDL.
+fn via_nodes(model: &LookModel, space: ColorSpace, gains: Vec3, tgt: &[Vec3]) -> Vec<Vec3> {
+    use lumagraft_core::nodes::{Cdl, NodeGrade};
+    let mut g = NodeGrade::build(model, space, gains, 65);
+    let rt = |l: &Lut3D| Lut3D::parse_cube(&l.to_cube_string()).unwrap();
+    let cdl = |c: &Cdl| {
+        let (sl, of, pw, sat) = c.resolve_fields();
+        let v = |t: &str| -> Vec3 {
+            let n: Vec<f64> = t.split(' ').map(|x| x.parse().unwrap()).collect();
+            [n[0], n[1], n[2]]
+        };
+        Cdl { slope: v(&sl), offset: v(&of), power: v(&pw), sat: format!("{sat:.6}").parse().unwrap() }
+    };
+    g = NodeGrade { cst: rt(&g.cst), balance: cdl(&g.balance), contrast: cdl(&g.contrast), look: rt(&g.look), output: rt(&g.output) };
+    tgt.iter().map(|p| g.apply(*p)).collect()
+}
+
 fn ref_only(look: Look, reference_lin: &[Vec3], ref_bits: u32, tgt: &[Vec3], tspace: ColorSpace) -> DeStats {
     let rs = cam("slog3-sgamut3cine");
     let reference = q(grade(look, &encode_camera(reference_lin, rs, 10, 0.0, 1), rs), ref_bits);
@@ -201,6 +219,7 @@ fn scenarios() {
         // Bounds: about 1.5x what was measured on 2026-12-10, to catch regressions.
         let (b_sim, b_other, b_still) = if EXTREME_LOOKS.contains(look) { (21.0, 24.0, 21.0) } else { (3.0, 6.5, 8.5) };
         r.judged(kind, look.name().to_string(), "look clip known, .cube", s);
+        r.judged(kind, look.name().to_string(), "look clip known, Resolve editable nodes", compare_display(&via_nodes(model, vlog, [1.0; 3], &tgt), &want, display));
         let s = ref_only(*look, &scene_ap1(Scene::General, 60_000, 31), 10, &tgt, vlog);
         r.measured(kind, look.name().to_string(), "graded video, similar scene", s, b_sim);
         let day = encode_camera(&scene_ap1(Scene::DayExterior, 40_000, 98), vlog, 10, 0.0, 3);
@@ -228,6 +247,7 @@ fn scenarios() {
         let look = Lut3D::parse_cube(&teal.bake(vlog, [1.0; 3], 65).to_cube_string()).unwrap();
         let got: Vec<Vec3> = tgt.iter().map(|p| look.apply(bal.apply(*p))).collect();
         r.judged("Exposure and white balance fixed", label.to_string(), "Resolve node tree, 2 LUTs", compare_display(&got, &want, display));
+        r.judged("Exposure and white balance fixed", label.to_string(), "Resolve editable nodes", compare_display(&via_nodes(teal, vlog, n.gains, &tgt), &want, display));
     }
 
     // 6. Each editor's file: Resolve and Premiere get 65-point, CapCut 33-point.

@@ -394,7 +394,12 @@ impl Session {
         let mut l = m.outcome.model.bake(m.target_space, [1.0; 3], 65);
         l.title = format!("Lumagraft {name}: look");
         std::fs::write(&look, l.to_cube_string()).map_err(|e| e.to_string())?;
-        let a = editors::resolve::apply(&[editors::resolve::Rule { clip: None, lut: &path, split: Some((&balance, &look)) }]).map_err(|e| e.to_string())?;
+        // And as editable nodes: CST, exposure + white balance and contrast +
+        // saturation as CDL wheels, the look, the output transform.
+        let grade = lumagraft_core::nodes::NodeGrade::build(&m.outcome.model, m.target_space, gains, 65)
+            .write(&dir, &format!("Lumagraft_{}_Nodes", safe_name(name)))
+            .map_err(|e| e.to_string())?;
+        let a = editors::resolve::apply(&[editors::resolve::Rule { clip: None, lut: &path, split: Some((&balance, &look)), grade: Some(&grade) }]).map_err(|e| e.to_string())?;
         Ok(applied_text(a))
     }
 
@@ -476,7 +481,7 @@ impl Session {
             "resolve" => {
                 let text = if shots.is_some() { self.apply_shots_in_resolve()? } else { self.apply_in_resolve(name)? };
                 let done = text.starts_with("Done");
-                let tree = "Want a full node tree (balance, primaries, windows, diffusion + halation, haze, curves, look)? On one clip in Resolve add the nodes (Alt+S adds one), then Workspace > Scripts > Lumagraft - Save Node Template. From then on every clip gets that tree, with Lumagraft's match in the balance and look nodes.".to_string();
+                let tree = "Want the match as nodes you can edit (CST, Exposure + White Balance and Contrast + Saturation on the wheels, windows, diffusion + halation, haze, curves, look, output)? Once, on any clip in Resolve: press Alt+S eight times so it has 9 nodes, then Workspace > Scripts > Lumagraft - Save Node Template. From then on every clip gets that tree with the match filled in.".to_string();
                 SendView {
                     editor: editor.into(),
                     headline: if done { format!("Applied in Resolve to {clips}, as a new colour version \"Lumagraft\".") } else { "Resolve did not answer, so the grade is waiting for it.".into() },
@@ -768,7 +773,11 @@ mod tests {
         let msg = s.apply_in_resolve("Warm Fade").unwrap();
         assert!(msg.contains("Workspace > Scripts > Lumagraft - Apply Grade"), "{msg}");
         let job = std::fs::read_to_string(dir.join("bridge/job.tsv")).unwrap();
-        assert!(job.lines().any(|l| l.starts_with("*\t") && l.contains("Lumagraft_Warm_Fade.cube\t") && l.ends_with("Lumagraft_Warm_Fade_Look.cube")), "{job}");
+        assert!(job.lines().any(|l| l.starts_with("*\t") && l.contains("Lumagraft_Warm_Fade.cube\t") && l.contains("Lumagraft_Warm_Fade_Look.cube\t") && l.ends_with("Lumagraft_Warm_Fade_Nodes.lgrade")), "{job}");
+        let grade = std::fs::read_to_string(dir.join("bridge/luts/Lumagraft_Warm_Fade_Nodes.lgrade")).unwrap();
+        for role in ["cst\tlut\t", "balance\tcdl\t", "contrast\tcdl\t", "look\tlut\t", "output\tlut\t"] {
+            assert!(grade.contains(role), "node grade has {role}: {grade}");
+        }
         assert!(dir.join("scripts").join(lumagraft_core::editors::resolve::MENU_APPLY).is_file());
 
         // Shot matching: a second shot of the hero's scene, one stop under.

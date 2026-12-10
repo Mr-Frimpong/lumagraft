@@ -40,12 +40,14 @@ impl Default for RefOnlyOptions {
 /// A plain, neutral scene-to-display rendering used as the starting point.
 pub struct NeutralRender {
     to_display: Mat3,
+    from_display: Mat3,
     display: ColorSpace,
 }
 
 impl NeutralRender {
     pub fn new(display: ColorSpace) -> Self {
-        NeutralRender { to_display: rgb_to_rgb(&WORKING_GAMUT, &display.gamut), display }
+        let to_display = rgb_to_rgb(&WORKING_GAMUT, &display.gamut);
+        NeutralRender { to_display, from_display: to_display.inverse(), display }
     }
     pub fn render_linear(&self, lin_ap1: Vec3) -> Vec3 {
         let tone = |x: f64| {
@@ -57,6 +59,18 @@ impl NeutralRender {
     }
     pub fn render_working(&self, w: Vec3) -> Vec3 {
         self.render_linear(working_to_lin(w))
+    }
+    /// Display signal -> working (ACEScct AP1) value that renders to it. Display
+    /// white needs infinite light, so channels are held just below it (0.995).
+    pub fn invert_display(&self, d: Vec3) -> Vec3 {
+        let lin = self.display.to_linear([d[0].clamp(0.0, 1.0), d[1].clamp(0.0, 1.0), d[2].clamp(0.0, 1.0)]);
+        let t = self.from_display.mul_vec(lin);
+        let untone = |y: f64| {
+            let y = y.clamp(0.0, 0.995);
+            let v = y / (1.0 - y.powf(1.6)).powf(1.0 / 1.6);
+            0.18 * (v / 0.20).powf(1.0 / 1.15)
+        };
+        crate::colorspace::lin_to_working([untone(t[0]), untone(t[1]), untone(t[2])])
     }
 }
 

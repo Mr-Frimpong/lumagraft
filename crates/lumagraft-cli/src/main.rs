@@ -374,7 +374,7 @@ fn cmd_resolve(args: &[String]) -> Result<(), String> {
             if !lut.is_file() {
                 return Err(format!("{} does not exist", lut.display()));
             }
-            let rules: Vec<Rule> = if clips.is_empty() { vec![Rule { clip: None, lut: &lut, split: None }] } else { clips.iter().map(|c| Rule { clip: Some(c.as_path()), lut: &lut, split: None }).collect() };
+            let rules: Vec<Rule> = if clips.is_empty() { vec![Rule { clip: None, lut: &lut, split: None, grade: None }] } else { clips.iter().map(|c| Rule { clip: Some(c.as_path()), lut: &lut, split: None, grade: None }).collect() };
             resolve_report(rv::apply(&rules).map_err(|e| e.to_string())?)
         }
         _ => Err("use: lumagraft resolve apply|install|clips".into()),

@@ -91,7 +91,7 @@ pub fn write_shot_bundle(
     let lut_dir = dir.join("shots");
     std::fs::create_dir_all(&lut_dir)?;
     let mut written = Vec::new();
-    let mut manifest = String::from("# Lumagraft shot match: media path, balance LUT, graded LUT, look LUT for after the balance (tab separated)\n");
+    let mut manifest = String::from("# Lumagraft shot match: media path, balance LUT, graded LUT, look LUT for after the balance, editable node grade (tab separated)\n");
     // The look alone, in the hero's camera signal: balance LUT then this = graded LUT.
     let look_only = match look {
         Some((model, hero_gains)) => {
@@ -120,7 +120,7 @@ pub fn write_shot_bundle(
         let balance = lut_dir.join(format!("{stem}_to_hero.cube"));
         std::fs::write(&balance, balance_lut(space, hero_space, gains, 65).to_cube_string())?;
         written.push(balance.clone());
-        let graded = match look {
+        let (graded, nodes) = match look {
             Some((model, hero_gains)) => {
                 let g = [gains[0] * hero_gains[0], gains[1] * hero_gains[1], gains[2] * hero_gains[2]];
                 let p = lut_dir.join(format!("{stem}_graded.cube"));
@@ -128,12 +128,15 @@ pub fn write_shot_bundle(
                 l.title = format!("Lumagraft shot match + look: {} ({})", stem, space.label());
                 std::fs::write(&p, l.to_cube_string())?;
                 written.push(p.clone());
-                p.display().to_string()
+                // The same grade as editable Resolve nodes.
+                let grade = crate::nodes::NodeGrade::build(model, space, g, 65).write(&lut_dir, &format!("{stem}_nodes"))?;
+                written.push(grade.clone());
+                (p.display().to_string(), grade.display().to_string())
             }
-            None => String::new(),
+            None => (String::new(), String::new()),
         };
         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let _ = writeln!(manifest, "{}\t{}\t{}\t{}", abs.display(), std::fs::canonicalize(&balance).unwrap_or(balance).display(), graded, look_only);
+        let _ = writeln!(manifest, "{}\t{}\t{}\t{}\t{}", abs.display(), std::fs::canonicalize(&balance).unwrap_or(balance).display(), graded, look_only, nodes);
         match result {
             None => {
                 let _ = writeln!(report, "{stem}: hero, unchanged");

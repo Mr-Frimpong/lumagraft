@@ -81,6 +81,8 @@ pub mod resolve {
         pub clip: Option<&'a Path>,
         pub lut: &'a Path,
         pub split: Option<(&'a Path, &'a Path)>,
+        /// The same grade as editable nodes (a `.lgrade` file from `nodes::NodeGrade::write`).
+        pub grade: Option<&'a Path>,
     }
 
     fn abs(p: &Path) -> String {
@@ -91,14 +93,16 @@ pub mod resolve {
     pub fn write_job(rules: &[Rule]) -> io::Result<PathBuf> {
         let dir = bridge_dir();
         std::fs::create_dir_all(&dir)?;
-        let mut s = String::from("# Lumagraft job: media path (or * for the selected clips), LUT path\n");
+        let mut s = String::from("# Lumagraft job: media path (or * for the selected clips), LUT, [balance LUT, look LUT, [node grade]]\n");
         for r in rules {
             let clip = r.clip.map(abs).unwrap_or_else(|| "*".to_string());
             if clip.contains('\t') || clip.contains('\n') {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "file names with tabs or line breaks are not supported"));
             }
-            match r.split {
-                Some((b, l)) => s.push_str(&format!("{clip}\t{}\t{}\t{}\n", abs(r.lut), abs(b), abs(l))),
+            let (b, l) = r.split.map(|(b, l)| (abs(b), abs(l))).unwrap_or_default();
+            match r.grade {
+                Some(g) => s.push_str(&format!("{clip}\t{}\t{b}\t{l}\t{}\n", abs(r.lut), abs(g))),
+                None if r.split.is_some() => s.push_str(&format!("{clip}\t{}\t{b}\t{l}\n", abs(r.lut))),
                 None => s.push_str(&format!("{clip}\t{}\n", abs(r.lut))),
             }
         }
@@ -108,21 +112,33 @@ pub mod resolve {
         Ok(p)
     }
 
-    /// Job rules from a shot-match folder's `shots.tsv`: (clip, LUT, split). The
-    /// graded LUT when there is one, else the balance LUT; split = (balance, look)
-    /// when the look is there as its own LUT.
-    pub fn rules_from_shots(manifest: &str) -> Vec<(PathBuf, PathBuf, Option<(PathBuf, PathBuf)>)> {
+    /// One line of a shot-match folder's `shots.tsv`, as a job rule.
+    pub struct ShotRule {
+        pub clip: PathBuf,
+        /// The graded LUT when there is one, else the balance LUT.
+        pub lut: PathBuf,
+        /// (balance, look) when the look is there as its own LUT.
+        pub split: Option<(PathBuf, PathBuf)>,
+        /// The editable node grade, when there is a look.
+        pub grade: Option<PathBuf>,
+    }
+
+    impl ShotRule {
+        pub fn rule(&self) -> Rule<'_> {
+            Rule { clip: Some(&self.clip), lut: &self.lut, split: self.split.as_ref().map(|(b, k)| (b.as_path(), k.as_path())), grade: self.grade.as_deref() }
+        }
+    }
+
+    pub fn rules_from_shots(manifest: &str) -> Vec<ShotRule> {
         manifest
             .lines()
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
             .filter_map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();
-                let lut = f.get(2).filter(|s| !s.is_empty()).or(f.get(1))?;
-                let split = match (f.get(1), f.get(3)) {
-                    (Some(b), Some(k)) if !b.is_empty() && !k.is_empty() => Some((PathBuf::from(b), PathBuf::from(k))),
-                    _ => None,
-                };
-                Some((PathBuf::from(f[0]), PathBuf::from(lut), split))
+                let some = |i: usize| f.get(i).filter(|s| !s.is_empty()).map(PathBuf::from);
+                let lut = some(2).or(some(1))?;
+                let split = some(1).zip(some(3));
+                Some(ShotRule { clip: PathBuf::from(f[0]), lut, split, grade: some(4) })
             })
             .collect()
     }
@@ -168,8 +184,8 @@ pub mod resolve {
     /// Apply a shot-match folder (its `shots.tsv`) to the matching clips in Resolve.
     pub fn apply_shots(dir: &Path) -> io::Result<Applied> {
         let manifest = std::fs::read_to_string(dir.join("shots.tsv"))?;
-        let pairs = rules_from_shots(&manifest);
-        let rules: Vec<Rule> = pairs.iter().map(|(c, l, sp)| Rule { clip: Some(c.as_path()), lut: l.as_path(), split: sp.as_ref().map(|(b, k)| (b.as_path(), k.as_path())) }).collect();
+        let shots = rules_from_shots(&manifest);
+        let rules: Vec<Rule> = shots.iter().map(|s| s.rule()).collect();
         apply(&rules)
     }
 

@@ -23,25 +23,31 @@ fn resolve_job_menu_and_shots() {
     let lut = tmp.join("look.cube");
     std::fs::write(&clip, "").unwrap();
     std::fs::write(&lut, "").unwrap();
-    let job = write_job(&[Rule { clip: Some(&clip), lut: &lut, split: None }, Rule { clip: None, lut: &lut, split: Some((&clip, &lut)) }]).unwrap();
+    let grade = tmp.join("look.lgrade");
+    std::fs::write(&grade, "").unwrap();
+    let job = write_job(&[Rule { clip: Some(&clip), lut: &lut, split: None, grade: None }, Rule { clip: None, lut: &lut, split: Some((&clip, &lut)), grade: None }, Rule { clip: None, lut: &lut, split: None, grade: Some(&grade) }]).unwrap();
     let text = std::fs::read_to_string(job).unwrap();
     let lines: Vec<&str> = text.lines().skip(1).collect();
-    assert_eq!(lines.len(), 2);
+    assert_eq!(lines.len(), 3);
     assert!(lines[0].ends_with("look.cube") && lines[0].contains("A001.mov\t"));
     assert!(lines[1].starts_with("*\t"));
     assert_eq!(lines[1].split('\t').count(), 4, "split rules carry balance and look");
+    let f: Vec<&str> = lines[2].split('\t').collect();
+    assert_eq!(f.len(), 5, "node grades go in the fifth column");
+    assert!(f[2].is_empty() && f[3].is_empty() && f[4].ends_with("look.lgrade"));
 
     // No Resolve Python: the answer is the menu entry, not an error.
-    match apply(&[Rule { clip: None, lut: &lut, split: None }]).unwrap() {
+    match apply(&[Rule { clip: None, lut: &lut, split: None, grade: None }]).unwrap() {
         Applied::UseMenu(msg) => assert!(msg.contains("Lumagraft - Apply Grade"), "{msg}"),
         Applied::Done(_) => panic!("there is no Resolve here"),
     }
 
-    let rules = rules_from_shots("# header\n/a/A.mov\t/s/A_to_hero.cube\t\n/a/B.mov\t/s/B_to_hero.cube\t/s/B_graded.cube\t/s/look.cube\n");
-    assert_eq!(rules[0].1, Path::new("/s/A_to_hero.cube"));
-    assert!(rules[0].2.is_none());
-    assert_eq!(rules[1].1, Path::new("/s/B_graded.cube"));
-    assert_eq!(rules[1].2.as_ref().unwrap().1, Path::new("/s/look.cube"));
+    let rules = rules_from_shots("# header\n/a/A.mov\t/s/A_to_hero.cube\t\n/a/B.mov\t/s/B_to_hero.cube\t/s/B_graded.cube\t/s/look.cube\t/s/B_nodes.lgrade\n");
+    assert_eq!(rules[0].lut, Path::new("/s/A_to_hero.cube"));
+    assert!(rules[0].split.is_none() && rules[0].grade.is_none());
+    assert_eq!(rules[1].lut, Path::new("/s/B_graded.cube"));
+    assert_eq!(rules[1].split.as_ref().unwrap().1, Path::new("/s/look.cube"));
+    assert_eq!(rules[1].grade.as_deref(), Some(Path::new("/s/B_nodes.lgrade")));
     assert!(!template_saved());
 
     std::fs::write(tmp.join("bridge/clips.tsv"), "# h\n/m/A001.mov\t1\t99\t25\tA001\n").unwrap();

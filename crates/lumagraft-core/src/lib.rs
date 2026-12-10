@@ -14,6 +14,7 @@ pub mod lut;
 pub mod matcher;
 pub mod media;
 pub mod math;
+pub mod nodes;
 pub mod normalize;
 pub mod session;
 pub mod shotmatch;

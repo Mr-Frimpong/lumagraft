@@ -171,6 +171,21 @@ Space Transform, 3 Primary Color Correction, 4 Gradient Power Windows,
     work; the multi-node case is tested with stand-ins only, because a
     multi-node grade cannot be made by script.
 
+22. **Editable nodes in Resolve** (done, D44). You asked for "nodes for
+    everything so edits can be done". The match is now split into nodes you
+    can open and change: Camera to ACEScct (CST, a LUT), Exposure + White
+    Balance (CDL Offset wheel), Contrast + Saturation (CDL Slope, Offset,
+    Power, Saturation, fitted to the look), Windows, Diffusion + Halation,
+    Haze + Flare, Curves (empty, yours), Look (a LUT with only what the
+    wheels cannot do) and Output (Rec.709, a LUT). Once: press Alt+S 8 times
+    on a clip, run "Lumagraft - Save Node Template"; from then on every clip
+    gets the 9 nodes filled in. Left untouched, the nodes give the same
+    picture as the single LUT: mean ΔE 0.09-0.42, p99 at most 1.92, on every
+    look including the extreme ones (docs/SCENARIOS.md). Checked live in your
+    Resolve Studio 21.2 (temporary project, deleted after): SetCDL sets the
+    wheels and reads back exactly. The 9-node case runs against stand-ins
+    only, because scripts cannot add nodes. Older templates still get two LUTs.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,
