@@ -91,7 +91,19 @@ pub fn write_shot_bundle(
     let lut_dir = dir.join("shots");
     std::fs::create_dir_all(&lut_dir)?;
     let mut written = Vec::new();
-    let mut manifest = String::from("# Lumagraft shot match: media path, balance LUT, graded LUT (tab separated)\n");
+    let mut manifest = String::from("# Lumagraft shot match: media path, balance LUT, graded LUT, look LUT for after the balance (tab separated)\n");
+    // The look alone, in the hero's camera signal: balance LUT then this = graded LUT.
+    let look_only = match look {
+        Some((model, hero_gains)) => {
+            let p = lut_dir.join("look_after_balance.cube");
+            let mut l = model.bake(hero_space, hero_gains, 65);
+            l.title = format!("Lumagraft look ({}), after a shot's balance LUT", hero_space.label());
+            std::fs::write(&p, l.to_cube_string())?;
+            written.push(p.clone());
+            std::fs::canonicalize(&p).unwrap_or(p).display().to_string()
+        }
+        None => String::new(),
+    };
     let mut report = String::new();
     let _ = writeln!(report, "Lumagraft shot match\n====================\nHero shot : {} ({})\n", hero_path.display(), hero_space.label());
     let mut used = std::collections::HashSet::new();
@@ -106,7 +118,7 @@ pub fn write_shot_bundle(
             k += 1;
         }
         let balance = lut_dir.join(format!("{stem}_to_hero.cube"));
-        std::fs::write(&balance, balance_lut(space, hero_space, gains, 33).to_cube_string())?;
+        std::fs::write(&balance, balance_lut(space, hero_space, gains, 65).to_cube_string())?;
         written.push(balance.clone());
         let graded = match look {
             Some((model, hero_gains)) => {
@@ -121,7 +133,7 @@ pub fn write_shot_bundle(
             None => String::new(),
         };
         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let _ = writeln!(manifest, "{}\t{}\t{}", abs.display(), std::fs::canonicalize(&balance).unwrap_or(balance).display(), graded);
+        let _ = writeln!(manifest, "{}\t{}\t{}\t{}", abs.display(), std::fs::canonicalize(&balance).unwrap_or(balance).display(), graded, look_only);
         match result {
             None => {
                 let _ = writeln!(report, "{stem}: hero, unchanged");

@@ -12,6 +12,7 @@ pub mod resolve {
     pub const BRIDGE_PY: &str = include_str!("../../../integrations/resolve/lumagraft_bridge.py");
     pub const MENU_APPLY: &str = "Lumagraft - Apply Grade.py";
     pub const MENU_SEND: &str = "Lumagraft - Send Clips to Lumagraft.py";
+    pub const MENU_TEMPLATE: &str = "Lumagraft - Save Node Template.py";
 
     fn env_path(k: &str) -> Option<PathBuf> {
         std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -61,7 +62,7 @@ pub mod resolve {
         let dir = scripts_dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))?;
         std::fs::create_dir_all(&dir)?;
         let mut out = Vec::new();
-        for (name, mode) in [(MENU_APPLY, "apply"), (MENU_SEND, "send")] {
+        for (name, mode) in [(MENU_APPLY, "apply"), (MENU_SEND, "send"), (MENU_TEMPLATE, "template")] {
             let p = dir.join(name);
             std::fs::write(&p, format!("LUMAGRAFT_MENU_MODE = \"{mode}\"\n{BRIDGE_PY}"))?;
             out.push(p);
@@ -69,10 +70,17 @@ pub mod resolve {
         Ok(out)
     }
 
+    /// Whether a node template has been saved in Resolve ("Lumagraft - Save Node Template").
+    pub fn template_saved() -> bool {
+        bridge_dir().join("node-template.drx").is_file()
+    }
+
     /// One LUT for one clip (`clip` = media file path), or for the selected clips (`None`).
+    /// `split` is the same grade as two LUTs, (balance, look), for a node tree.
     pub struct Rule<'a> {
         pub clip: Option<&'a Path>,
         pub lut: &'a Path,
+        pub split: Option<(&'a Path, &'a Path)>,
     }
 
     fn abs(p: &Path) -> String {
@@ -89,7 +97,10 @@ pub mod resolve {
             if clip.contains('\t') || clip.contains('\n') {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "file names with tabs or line breaks are not supported"));
             }
-            s.push_str(&format!("{clip}\t{}\n", abs(r.lut)));
+            match r.split {
+                Some((b, l)) => s.push_str(&format!("{clip}\t{}\t{}\t{}\n", abs(r.lut), abs(b), abs(l))),
+                None => s.push_str(&format!("{clip}\t{}\n", abs(r.lut))),
+            }
         }
         let p = dir.join("job.tsv");
         std::fs::write(&p, s)?;
@@ -97,16 +108,21 @@ pub mod resolve {
         Ok(p)
     }
 
-    /// Job rules from a shot-match folder's `shots.tsv`: the graded LUT when there
-    /// is one, else the balance LUT.
-    pub fn rules_from_shots(manifest: &str) -> Vec<(PathBuf, PathBuf)> {
+    /// Job rules from a shot-match folder's `shots.tsv`: (clip, LUT, split). The
+    /// graded LUT when there is one, else the balance LUT; split = (balance, look)
+    /// when the look is there as its own LUT.
+    pub fn rules_from_shots(manifest: &str) -> Vec<(PathBuf, PathBuf, Option<(PathBuf, PathBuf)>)> {
         manifest
             .lines()
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
             .filter_map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();
                 let lut = f.get(2).filter(|s| !s.is_empty()).or(f.get(1))?;
-                Some((PathBuf::from(f[0]), PathBuf::from(lut)))
+                let split = match (f.get(1), f.get(3)) {
+                    (Some(b), Some(k)) if !b.is_empty() && !k.is_empty() => Some((PathBuf::from(b), PathBuf::from(k))),
+                    _ => None,
+                };
+                Some((PathBuf::from(f[0]), PathBuf::from(lut), split))
             })
             .collect()
     }
@@ -153,7 +169,7 @@ pub mod resolve {
     pub fn apply_shots(dir: &Path) -> io::Result<Applied> {
         let manifest = std::fs::read_to_string(dir.join("shots.tsv"))?;
         let pairs = rules_from_shots(&manifest);
-        let rules: Vec<Rule> = pairs.iter().map(|(c, l)| Rule { clip: Some(c.as_path()), lut: l.as_path() }).collect();
+        let rules: Vec<Rule> = pairs.iter().map(|(c, l, sp)| Rule { clip: Some(c.as_path()), lut: l.as_path(), split: sp.as_ref().map(|(b, k)| (b.as_path(), k.as_path())) }).collect();
         apply(&rules)
     }
 

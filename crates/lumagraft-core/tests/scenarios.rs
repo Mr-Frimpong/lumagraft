@@ -223,6 +223,11 @@ fn scenarios() {
         let want: Vec<Vec3> = truth.iter().map(|p| Look::TealOrange.apply(*p)).collect();
         let s = compare_display(&via_cube(teal, vlog, n.gains, 65, &tgt), &want, display);
         r.judged("Exposure and white balance fixed", label.to_string(), "look clip known, .cube", s);
+        // Resolve node tree: the same grade as a balance LUT, then the look LUT.
+        let bal = Lut3D::parse_cube(&lumagraft_core::shotmatch::balance_lut(vlog, vlog, n.gains, 65).to_cube_string()).unwrap();
+        let look = Lut3D::parse_cube(&teal.bake(vlog, [1.0; 3], 65).to_cube_string()).unwrap();
+        let got: Vec<Vec3> = tgt.iter().map(|p| look.apply(bal.apply(*p))).collect();
+        r.judged("Exposure and white balance fixed", label.to_string(), "Resolve node tree, 2 LUTs", compare_display(&got, &want, display));
     }
 
     // 6. Each editor's file: Resolve and Premiere get 65-point, CapCut 33-point.

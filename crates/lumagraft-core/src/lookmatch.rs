@@ -383,8 +383,6 @@ pub fn fit_reference_only(
 
     let mut scene_note = None;
     let mut key_note: Option<String> = None;
-    // How much of the reference's own colours to copy (1 = all, as in plain transport).
-    let mut share = 1.0;
     let mut moved = match method {
         TransferMethod::OptimalTransport => distribution_transfer(&x, &r, opt.iterations, 0x4C47),
         TransferMethod::Reinhard => reinhard_transfer(&x, &r),
@@ -409,7 +407,6 @@ pub fn fit_reference_only(
                 d0
             };
             let w = transport_share(d);
-            share = w;
             scene_note = Some(if w >= 1.0 {
                 format!("The two scenes look alike (distance {d:.1}), so the full colour distribution was matched.")
             } else if w <= 0.0 {

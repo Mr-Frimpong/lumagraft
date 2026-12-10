@@ -383,7 +383,18 @@ impl Session {
         lut.title = format!("Lumagraft {name}");
         let path = dir.join(format!("Lumagraft_{}.cube", safe_name(name)));
         std::fs::write(&path, lut.to_cube_string()).map_err(|e| e.to_string())?;
-        let a = editors::resolve::apply(&[editors::resolve::Rule { clip: None, lut: &path }]).map_err(|e| e.to_string())?;
+        // The same grade as two LUTs for a node tree: balance (exposure, white
+        // balance) then the look. Used when a node template is saved in Resolve.
+        let gains = m.outcome.normalization.gains;
+        let balance = dir.join(format!("Lumagraft_{}_Balance.cube", safe_name(name)));
+        let mut b = lumagraft_core::shotmatch::balance_lut(m.target_space, m.target_space, gains, 65);
+        b.title = format!("Lumagraft {name}: balance");
+        std::fs::write(&balance, b.to_cube_string()).map_err(|e| e.to_string())?;
+        let look = dir.join(format!("Lumagraft_{}_Look.cube", safe_name(name)));
+        let mut l = m.outcome.model.bake(m.target_space, [1.0; 3], 65);
+        l.title = format!("Lumagraft {name}: look");
+        std::fs::write(&look, l.to_cube_string()).map_err(|e| e.to_string())?;
+        let a = editors::resolve::apply(&[editors::resolve::Rule { clip: None, lut: &path, split: Some((&balance, &look)) }]).map_err(|e| e.to_string())?;
         Ok(applied_text(a))
     }
 
@@ -465,11 +476,16 @@ impl Session {
             "resolve" => {
                 let text = if shots.is_some() { self.apply_shots_in_resolve()? } else { self.apply_in_resolve(name)? };
                 let done = text.starts_with("Done");
+                let tree = "Want a full node tree (balance, primaries, windows, diffusion + halation, haze, curves, look)? On one clip in Resolve add the nodes (Alt+S adds one), then Workspace > Scripts > Lumagraft - Save Node Template. From then on every clip gets that tree, with Lumagraft's match in the balance and look nodes.".to_string();
                 SendView {
                     editor: editor.into(),
                     headline: if done { format!("Applied in Resolve to {clips}, as a new colour version \"Lumagraft\".") } else { "Resolve did not answer, so the grade is waiting for it.".into() },
                     steps: if done {
-                        vec!["Keep editing. To compare, switch the clip's colour version back to \"Version 1\".".into()]
+                        let mut v = vec!["Keep editing. To compare, switch the clip's colour version back to \"Version 1\".".to_string()];
+                        if !editors::resolve::template_saved() {
+                            v.push(tree.clone());
+                        }
+                        v
                     } else {
                         vec![
                             "In Resolve: Workspace > Scripts > Lumagraft - Apply Grade (restart Resolve once if the entry is missing).".into(),
@@ -752,7 +768,7 @@ mod tests {
         let msg = s.apply_in_resolve("Warm Fade").unwrap();
         assert!(msg.contains("Workspace > Scripts > Lumagraft - Apply Grade"), "{msg}");
         let job = std::fs::read_to_string(dir.join("bridge/job.tsv")).unwrap();
-        assert!(job.lines().any(|l| l.starts_with("*\t") && l.ends_with("Lumagraft_Warm_Fade.cube")), "{job}");
+        assert!(job.lines().any(|l| l.starts_with("*\t") && l.contains("Lumagraft_Warm_Fade.cube\t") && l.ends_with("Lumagraft_Warm_Fade_Look.cube")), "{job}");
         assert!(dir.join("scripts").join(lumagraft_core::editors::resolve::MENU_APPLY).is_file());
 
         // Shot matching: a second shot of the hero's scene, one stop under.
