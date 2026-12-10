@@ -150,12 +150,17 @@ fn via_nodes(model: &LookModel, space: ColorSpace, gains: Vec3, tgt: &[Vec3]) ->
 }
 
 fn ref_only(look: Look, reference_lin: &[Vec3], ref_bits: u32, tgt: &[Vec3], tspace: ColorSpace) -> DeStats {
+    let got = ref_only_with(look, reference_lin, ref_bits, tgt, tspace, [1.0; 3]);
+    compare_display(&got, &grade(look, tgt, tspace), ColorSpace::rec709())
+}
+
+/// Matched from the graded look alone, with exposure / white-balance gains on the footage.
+fn ref_only_with(look: Look, reference_lin: &[Vec3], ref_bits: u32, tgt: &[Vec3], tspace: ColorSpace, gains: Vec3) -> Vec<Vec3> {
     let rs = cam("slog3-sgamut3cine");
     let reference = q(grade(look, &encode_camera(reference_lin, rs, 10, 0.0, 1), rs), ref_bits);
-    let (model, _) = fit_reference_only(tgt, tspace, [1.0; 3], &reference, ColorSpace::rec709(), &RefOnlyOptions::default(), TransferMethod::Auto);
+    let (model, _) = fit_reference_only(tgt, tspace, gains, &reference, ColorSpace::rec709(), &RefOnlyOptions::default(), TransferMethod::Auto);
     let conv = WorkingConverter::new(tspace);
-    let got: Vec<Vec3> = tgt.iter().map(|p| model.apply_clip(&conv, *p, [1.0; 3])).collect();
-    compare_display(&got, &grade(look, tgt, tspace), ColorSpace::rec709())
+    tgt.iter().map(|p| model.apply_clip(&conv, *p, gains)).collect()
 }
 
 /// A frame grab: one image's worth of pixels, 8-bit.
@@ -248,6 +253,18 @@ fn scenarios() {
         let got: Vec<Vec3> = tgt.iter().map(|p| look.apply(bal.apply(*p))).collect();
         r.judged("Exposure and white balance fixed", label.to_string(), "Resolve node tree, 2 LUTs", compare_display(&got, &want, display));
         r.judged("Exposure and white balance fixed", label.to_string(), "Resolve editable nodes", compare_display(&via_nodes(teal, vlog, n.gains, &tgt), &want, display));
+        // Graded look only. Without a fix the footage keeps its exposure and cast;
+        // with the person's fix (something grey picked, exposure set) it gets them
+        // corrected first. The pick is simulated as an 18% grey card in the scene.
+        for (how, lin, bits, seed) in [("graded video", scene_ap1(Scene::General, 60_000, 31), 10, 0u64), ("graded still", still(4), 8, 1)] {
+            let _ = seed;
+            let got = ref_only_with(Look::TealOrange, &lin, bits, &tgt, vlog, [1.0; 3]);
+            r.measured("Exposure and white balance fixed", label.to_string(), format!("{how}, no fix").leak(), compare_display(&got, &want, display), 25.0);
+            let grey = [0.18 * g[0], 0.18 * g[1], 0.18 * g[2]];
+            let fix = lumagraft_core::normalize::gains_from_fix(Some(grey), -g[1].log2());
+            let got = ref_only_with(Look::TealOrange, &lin, bits, &tgt, vlog, fix.gains);
+            r.measured("Exposure and white balance fixed", label.to_string(), format!("{how}, grey picked + exposure set").leak(), compare_display(&got, &want, display), 8.0);
+        }
     }
 
     // 6. Each editor's file: Resolve and Premiere get 65-point, CapCut 33-point.

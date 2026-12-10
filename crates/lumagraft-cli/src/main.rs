@@ -214,7 +214,7 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
         reference_source: src_space.map(|s| (spix.as_slice(), s)),
         normalize: NormalizeOptions { exposure: !f.contains_key("--no-exposure"), white_balance: !f.contains_key("--no-white-balance"), max_stops: 3.0 },
         protect_skin: !f.contains_key("--no-skin"),
-        lut_size: 33,
+        lut_size: 33, fix: None,
     };
     let outcome = run_match(&req);
     println!();
@@ -302,7 +302,7 @@ fn cmd_shots(args: &[String]) -> Result<(), String> {
                 reference_source: src.as_ref().map(|(p, s)| (p.as_slice(), *s)),
                 normalize: opt,
                 protect_skin: true,
-                lut_size: 33,
+                lut_size: 33, fix: None,
             };
             let o = run_match(&req);
             println!();

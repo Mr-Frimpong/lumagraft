@@ -20,6 +20,11 @@ pub struct MatchRequest<'a> {
     pub normalize: NormalizeOptions,
     pub protect_skin: bool,
     pub lut_size: usize,
+    /// The person's own exposure and white-balance fix for the footage (see
+    /// `normalize::gains_from_fix`). With a reference before grading it goes on
+    /// top of the automatic match; with the graded look alone it is the only
+    /// fix, because there the lighting cannot be told apart from the scene.
+    pub fix: Option<Normalization>,
 }
 
 #[derive(Clone, Debug)]
@@ -97,15 +102,18 @@ pub fn run_match(req: &MatchRequest) -> MatchOutcome {
             let sconv = WorkingConverter::new(src_space);
             let rs = scene_stats(&src.iter().map(|p| sconv.to_linear_ap1(*p)).collect::<Vec<_>>(), src_space.curve.decode(1.0).abs().max(1.0));
             let ts = scene_stats(&req.target.iter().map(|p| tconv.to_linear_ap1(*p)).collect::<Vec<_>>(), clip);
-            (model, report, match_gains(&ts, &rs, &req.normalize))
+            let n = match_gains(&ts, &rs, &req.normalize);
+            (model, report, req.fix.map(|f| n.then(&f)).unwrap_or(n))
         }
         None => {
-            // The transport itself absorbs exposure and balance differences here,
-            // so no separate gains are applied.
+            // From the graded look alone a dark clip cannot be told apart from a
+            // dark scene (measured: guessing the exposure from the look's picture
+            // went wrong as often as right, D45), so only the person's own fix is
+            // applied, before the look is matched.
             let opt = RefOnlyOptions { protect_skin: req.protect_skin, ..RefOnlyOptions::default() };
-            let (model, report) =
-                fit_reference_only(req.target, req.target_space, [1.0; 3], req.reference, req.display, &opt, TransferMethod::Auto);
-            (model, report, Normalization::none())
+            let n = req.fix.unwrap_or_else(Normalization::none);
+            let (model, report) = fit_reference_only(req.target, req.target_space, n.gains, req.reference, req.display, &opt, TransferMethod::Auto);
+            (model, report, n)
         }
     };
     let target_coverage = model.coverage_of(&tconv, req.target, normalization.gains);

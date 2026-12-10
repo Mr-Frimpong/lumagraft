@@ -104,3 +104,30 @@ pub fn match_gains(target: &SceneStats, reference: &SceneStats, opt: &NormalizeO
     let g = 2f64.powf(stops);
     Normalization { gains: [g * wb[0], g * wb[1], g * wb[2]], exposure_stops: stops, wb }
 }
+
+/// The person's own exposure and white-balance fix: `white` is the footage's
+/// colour (scene-linear AP1) of something that should be white or grey, picked
+/// in the picture; `stops` is the exposure change. The colour cast of the picked
+/// patch is removed (green kept), then the exposure is applied.
+pub fn gains_from_fix(white: Option<Vec3>, stops: f64) -> Normalization {
+    let mut wb = [1.0; 3];
+    if let Some(w) = white {
+        if w.iter().all(|c| c.is_finite() && *c > 1e-6) {
+            wb = [(w[1] / w[0]).clamp(0.5, 2.0), 1.0, (w[1] / w[2]).clamp(0.5, 2.0)];
+        }
+    }
+    let stops = stops.clamp(-4.0, 4.0);
+    let g = 2f64.powf(stops);
+    Normalization { gains: [g * wb[0], g, g * wb[2]], exposure_stops: stops, wb }
+}
+
+impl Normalization {
+    /// This, then `other` on top.
+    pub fn then(&self, other: &Normalization) -> Normalization {
+        Normalization {
+            gains: [self.gains[0] * other.gains[0], self.gains[1] * other.gains[1], self.gains[2] * other.gains[2]],
+            exposure_stops: self.exposure_stops + other.exposure_stops,
+            wb: [self.wb[0] * other.wb[0], 1.0, self.wb[2] * other.wb[2]],
+        }
+    }
+}

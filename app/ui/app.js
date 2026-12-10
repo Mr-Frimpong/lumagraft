@@ -4,7 +4,7 @@
 const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
-const state = { presets: [], clips: {}, match: null, busy: false, scrubTimer: null, others: [], editFmt: {}, opts: { exposure: true, whiteBalance: true, skin: true } };
+const state = { presets: [], clips: {}, match: null, busy: false, scrubTimer: null, others: [], editFmt: {}, opts: { exposure: true, whiteBalance: true, skin: true }, fix: { path: null, stops: 0, white: null }, picking: false };
 const VIDEO_EXT = ["mov", "mp4", "mxf", "m4v", "mkv", "avi", "mts", "braw"];
 const STILL_EXT = ["png", "jpg", "jpeg", "tif", "tiff", "dpx", "exr", "bmp", "ppm", "heic", "webp"];
 const baseName = (p) => String(p).split(/[\\/]/).pop();
@@ -194,6 +194,8 @@ function clearMatch() {
   $("chk-weak").disabled = true;
   $("chk-weak").checked = false;
   $("weak-note").textContent = "";
+  state.picking = false;
+  syncFix();
 }
 
 function ready() {
@@ -201,9 +203,59 @@ function ready() {
   return reference && target && reference.presetId && target.presetId && (!source || source.presetId);
 }
 
-function options() {
-  return { ...state.opts, frames: 5 };
+function currentFix() {
+  const t = state.clips.target;
+  return t && state.fix.path === t.path ? state.fix : { stops: 0, white: null };
 }
+
+function options() {
+  const f = currentFix();
+  return { ...state.opts, frames: 5, fixStops: f.stops, fixWhite: f.white };
+}
+
+// ---------- the person's own exposure / white-balance fix ----------
+
+function syncFix() {
+  const f = currentFix();
+  const on = !!state.match;
+  $("fix-exp").disabled = !on;
+  $("btn-pick-white").disabled = !on;
+  $("fix-exp").value = f.stops;
+  $("fix-exp-val").textContent = (f.stops > 0 ? "+" : "") + Number(f.stops).toFixed(1);
+  $("btn-fix-reset").disabled = !on || (f.stops === 0 && !f.white);
+  $("btn-pick-white").textContent = state.picking ? "Click white or grey in the picture…" : (f.white ? "White picked ✓" : "Pick white / grey");
+  $("split").classList.toggle("picking", state.picking);
+  $("fix-note").textContent = state.picking ? "" : (f.white || f.stops !== 0)
+    ? "Fixed before the look. In Resolve this is the Exposure + White Balance node."
+    : (state.match && state.match.mode !== "paired" ? "Clip too dark, bright or off-colour? Fix it here first for a better match." : "");
+}
+
+function setFix(change) {
+  const t = state.clips.target;
+  if (!t) return;
+  const f = currentFix();
+  state.fix = { path: t.path, stops: f.stops, white: f.white, ...change };
+  syncFix();
+  maybeMatch();
+}
+
+let fixTimer = null;
+$("fix-exp").addEventListener("input", () => {
+  $("fix-exp-val").textContent = (Number($("fix-exp").value) > 0 ? "+" : "") + Number($("fix-exp").value).toFixed(1);
+  clearTimeout(fixTimer);
+  fixTimer = setTimeout(() => setFix({ stops: Number($("fix-exp").value) }), 350);
+});
+$("btn-pick-white").addEventListener("click", () => { state.picking = !state.picking; syncFix(); });
+$("btn-fix-reset").addEventListener("click", () => { state.picking = false; setFix({ stops: 0, white: null }); });
+$("split").addEventListener("pointerdown", (ev) => {
+  if (!state.picking || !state.match) return;
+  ev.stopImmediatePropagation();
+  ev.preventDefault();
+  const r = $("split").getBoundingClientRect();
+  const x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+  state.picking = false;
+  setFix({ white: [Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y)), state.match.preview.time] });
+}, true);
 
 async function maybeMatch() {
   if (!ready()) { clearMatch(); return; }
@@ -212,6 +264,7 @@ async function maybeMatch() {
     state.match = await invoke("match_now", { options: options() });
     renderMatch();
   } catch (e) {
+    if (String(e).includes("too dark")) state.fix.white = null;
     clearMatch();
     toast(String(e), true);
   } finally {
@@ -264,6 +317,7 @@ function renderMatch() {
   $("chk-weak").disabled = false;
   const t = state.clips.target;
   $("scrub").disabled = t.isImage || !(t.duration > 0);
+  syncFix();
 }
 
 function setSendEnabled(on) {

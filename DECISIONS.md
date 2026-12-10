@@ -290,3 +290,13 @@ chain equals the single LUT when nothing is changed. Saturation is held to
 look LUT had to undo a divide by almost zero and p99 reached 2.21; with the
 limits it is 0.42. The working space is ACEScct because that is where Resolve
 colourists expect wheels and creative nodes to sit.
+
+**D45. From the graded look alone, exposure and white balance are the
+person's call, not a guess.** Tried: take the look's picture back to scene
+light, compare exposure (median and 98th percentile) and balance with the
+footage, and apply the fix only when the footage then looked like the same
+kind of scene. Over 72 cases (4 looks, 3 references, 6 footage cases) it made
+things worse overall (sum of mean ΔE 552 vs 466 with no fix): a warm interior
+and an under-exposed tungsten clip, or a bright day and an over-exposed clip,
+have the same statistics. A white/grey pick and an exposure slider are exact
+when used (ΔE 15.4 to 1.6 on the under-exposed clip) and cost one click.

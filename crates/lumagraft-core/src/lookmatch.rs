@@ -497,3 +497,4 @@ pub fn fit_reference_only(
     };
     (model, report)
 }
+

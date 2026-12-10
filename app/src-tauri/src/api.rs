@@ -112,6 +112,13 @@ pub struct MatchOptions {
     pub white_balance: bool,
     pub skin: bool,
     pub frames: usize,
+    /// The person's exposure change for their footage, in stops.
+    #[serde(default)]
+    pub fix_stops: f64,
+    /// Where they clicked something white or grey: [x, y] as fractions of the
+    /// picture, and the time of the frame shown.
+    #[serde(default)]
+    pub fix_white: Option<[f64; 3]>,
 }
 
 #[derive(Serialize, Clone)]
@@ -321,6 +328,33 @@ impl Session {
             spix = media::read_samples(&tools, &src.info, &rtimes, rsize)?;
             sspace = Some(s);
         }
+        // The person's own exposure / white-balance fix: the picked patch's colour.
+        let white = match opt.fix_white {
+            Some([x, y, t]) => {
+                let (w, h) = media::analysis_size(&target.info, PREVIEW_WIDTH);
+                let frame = media::read_frame(&tools, &target.info, t, w, h)?;
+                let conv = WorkingConverter::new(tspace);
+                let (cx, cy) = ((x.clamp(0.0, 1.0) * (w - 1) as f64).round() as i64, (y.clamp(0.0, 1.0) * (h - 1) as f64).round() as i64);
+                let mut sum = [0.0; 3];
+                let mut n = 0.0;
+                for dy in -3..=3 {
+                    for dx in -3..=3 {
+                        let (px, py) = (cx + dx, cy + dy);
+                        if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                            let l = conv.to_linear_ap1(frame.pixels[py as usize * w + px as usize]);
+                            sum = [sum[0] + l[0], sum[1] + l[1], sum[2] + l[2]];
+                            n += 1.0;
+                        }
+                    }
+                }
+                if sum.iter().any(|c| *c <= 1e-6 * n) {
+                    return Err("That spot is too dark to read its colour. Click something white or light grey.".to_string());
+                }
+                Some([sum[0] / n, sum[1] / n, sum[2] / n])
+            }
+            None => None,
+        };
+        let fix = (white.is_some() || opt.fix_stops != 0.0).then(|| lumagraft_core::normalize::gains_from_fix(white, opt.fix_stops));
         let outcome = run_match(&MatchRequest {
             target: &tpix,
             target_space: tspace,
@@ -329,7 +363,7 @@ impl Session {
             reference_source: sspace.map(|s| (spix.as_slice(), s)),
             normalize: NormalizeOptions { exposure: opt.exposure, white_balance: opt.white_balance, max_stops: 3.0 },
             protect_skin: opt.skin,
-            lut_size: 33,
+            lut_size: 33, fix,
         });
         let time = media::sample_times(&target.info, 1)[0];
         let report = report_text(&outcome, tspace, sspace);
@@ -730,7 +764,7 @@ mod tests {
         let (a, b, c) = (clip(&dir, "ref_S-Log3-Cine.mov", &src), clip(&dir, "ref_graded.mov", &graded), clip(&dir, "shot_CLog3.mov", &tgt));
 
         let mut s = Session::default();
-        let opts = MatchOptions { exposure: false, white_balance: false, skin: true, frames: 2 };
+        let opts = MatchOptions { exposure: false, white_balance: false, skin: true, frames: 2, fix_stops: 0.0, fix_white: None };
         assert!(s.run(opts).is_err(), "matching with nothing loaded must explain what is missing");
         let rv = s.load("reference", &b).unwrap();
         assert_eq!(rv.preset_id.as_deref(), Some("rec709"));
@@ -743,6 +777,10 @@ mod tests {
         assert_eq!(est.mode, "reference-only");
         assert_eq!(est.label, "Estimate");
         assert!(!est.meets_thresholds && est.score <= 60.0);
+        assert_eq!(est.exposure_stops, 0.0, "from the look alone nothing is guessed");
+        // The person's own fix: +1 stop and a white pick.
+        let fixed = s.run(MatchOptions { fix_stops: 1.0, fix_white: Some([0.5, 0.5, est.preview.time]), ..opts }).unwrap();
+        assert!((fixed.exposure_stops - 1.0).abs() < 1e-9 && fixed.wb_red > 0.0 && fixed.wb_blue > 0.0);
 
         // Add the ungraded reference: exact, paired.
         let sv = s.load("source", &a).unwrap();

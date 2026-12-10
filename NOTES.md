@@ -186,6 +186,20 @@ Space Transform, 3 Primary Color Correction, 4 Gradient Power Windows,
     wheels and reads back exactly. The 9-node case runs against stand-ins
     only, because scripts cannot add nodes. Older templates still get two LUTs.
 
+23. **Fix the footage first** (done, D45). You asked for the best grade once
+    the footage's lighting and exposure are fixed. Measured first: a clip 1.5
+    stops under with a tungsten cast, matched from a graded clip alone, was
+    off by ΔE 15.4 (the look was copied onto a dark, orange picture). Guessing
+    the fix from the look's picture was tried and dropped: a dark scene and a
+    dark clip look the same to statistics, so it went wrong as often as right.
+    Now the app has "Fix your footage first" under the preview: an exposure
+    slider and "Pick white / grey" (click something white or grey in your
+    clip). It is applied before the look is matched, and in Resolve it is the
+    Exposure + White Balance node. With it, the same clip measures ΔE 1.6, the
+    same as a correctly shot clip (still reference: 15.7 to 5.4). With the
+    look's ungraded clip given, exposure and white balance are matched
+    automatically as before, and the slider adds on top.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,

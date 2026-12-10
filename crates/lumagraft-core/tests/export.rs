@@ -100,7 +100,7 @@ fn bundle_files_reproduce_the_match() {
         reference_source: Some((&ref_src, rspace)),
         normalize: NormalizeOptions { exposure: false, white_balance: false, max_stops: 3.0 },
         protect_skin: true,
-        lut_size: 33,
+        lut_size: 33, fix: None,
     });
     assert!(outcome.confidence.meets_thresholds, "{:?}", outcome.report.holdout);
     assert_eq!(outcome.confidence.label, "Exact match");
