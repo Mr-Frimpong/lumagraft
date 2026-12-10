@@ -171,6 +171,52 @@ pub mod resolve {
     }
 }
 
+pub mod premiere {
+    //! Premiere Pro. The helper panel is installed with Adobe's own command-line
+    //! installer (UPIA), which Creative Cloud puts on every machine with Premiere.
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    /// Adobe's Unified Plugin Installer Agent, if Creative Cloud is installed.
+    pub fn upia() -> Option<PathBuf> {
+        if let Some(p) = std::env::var_os("LUMAGRAFT_UPIA").filter(|v| !v.is_empty()) {
+            return Some(PathBuf::from(p));
+        }
+        let p = match std::env::consts::OS {
+            "macos" => PathBuf::from("/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent"),
+            "windows" => PathBuf::from(std::env::var_os("CommonProgramFiles").unwrap_or_else(|| "C:\\Program Files\\Common Files".into()))
+                .join("Adobe\\Adobe Desktop Common\\RemoteComponents\\UPI\\UnifiedPluginInstallerAgent\\UnifiedPluginInstallerAgent.exe"),
+            _ => return None,
+        };
+        p.is_file().then_some(p)
+    }
+
+    /// Install the panel from its `.ccx`. Adobe shows its own confirmation for
+    /// plugins from outside the marketplace. Returns what the installer said.
+    pub fn install_panel(ccx: &Path) -> io::Result<String> {
+        let exe = upia().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Adobe's plugin installer was not found (it comes with Creative Cloud)"))?;
+        let flag = if std::env::consts::OS == "windows" { "/install" } else { "--install" };
+        let out = crate::media::tool_command(&exe).arg(flag).arg(ccx).output()?;
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string();
+        if out.status.success() {
+            Ok(text)
+        } else {
+            Err(io::Error::new(io::ErrorKind::Other, if text.is_empty() { format!("installer exit code {:?}", out.status.code()) } else { text }))
+        }
+    }
+}
+
+/// Where Lumagraft keeps what it sends to editors without asking for a folder:
+/// `~/Movies/Lumagraft` on macOS, `Videos\\Lumagraft` on Windows and Linux.
+pub fn library_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Some(p) = std::env::var_os("LUMAGRAFT_LIBRARY").filter(|v| !v.is_empty()) {
+        return PathBuf::from(p);
+    }
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    home.join(if cfg!(target_os = "macos") { "Movies" } else { "Videos" }).join("Lumagraft")
+}
+
 /// Show a file in the system file manager (Finder, Explorer), selected where the
 /// system allows it. Used to hand a LUT to editors without a plugin API (CapCut).
 pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {

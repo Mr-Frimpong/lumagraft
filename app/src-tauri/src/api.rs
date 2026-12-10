@@ -194,6 +194,21 @@ pub struct Session {
     matched: Option<Matched>,
     last_export: Option<(PathBuf, String)>,
     last_shots: Option<PathBuf>,
+    /// More clips to grade besides the target (the hero): matched to it, then given the look.
+    others: Vec<PathBuf>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SendView {
+    editor: String,
+    /// One line: what happened.
+    headline: String,
+    /// What the person does next, if anything.
+    steps: Vec<String>,
+    /// Details (the bridge or installer output).
+    detail: String,
+    folder: String,
 }
 
 impl Session {
@@ -428,6 +443,85 @@ impl Session {
         editors::resolve::apply_shots(dir).map(applied_text).map_err(|e| e.to_string())
     }
 
+    /// Clips to grade besides the target. The target stays the hero shot.
+    pub fn set_others(&mut self, paths: &[String]) -> usize {
+        let hero = self.clips.get("target").map(|c| c.info.path.clone());
+        let mut seen = std::collections::HashSet::new();
+        self.others = paths.iter().map(PathBuf::from).filter(|p| Some(p) != hero.as_ref() && seen.insert(p.clone())).collect();
+        self.others.len()
+    }
+
+    /// One click: write everything for `editor` into the Lumagraft library folder
+    /// and put it in the editor as far as that editor allows.
+    pub fn send(&mut self, editor: &str, name: &str) -> Result<SendView, String> {
+        let dir = editors::library_dir().join(safe_name(name));
+        self.export(&dir, name, &[editor.to_string()])?;
+        let others: Vec<String> = self.others.iter().map(|p| p.display().to_string()).collect();
+        let shots = if others.is_empty() { None } else { Some(self.match_shots(&others, &dir.join("Shots"))?) };
+        let n = 1 + others.len();
+        let folder = dir.display().to_string();
+        let clips = if n == 1 { "the clip".to_string() } else { format!("{n} clips") };
+        Ok(match editor {
+            "resolve" => {
+                let text = if shots.is_some() { self.apply_shots_in_resolve()? } else { self.apply_in_resolve(name)? };
+                let done = text.starts_with("Done");
+                SendView {
+                    editor: editor.into(),
+                    headline: if done { format!("Applied in Resolve to {clips}, as a new colour version \"Lumagraft\".") } else { "Resolve did not answer, so the grade is waiting for it.".into() },
+                    steps: if done {
+                        vec!["Keep editing. To compare, switch the clip's colour version back to \"Version 1\".".into()]
+                    } else {
+                        vec![
+                            "In Resolve: Workspace > Scripts > Lumagraft - Apply Grade (restart Resolve once if the entry is missing).".into(),
+                            "For one click next time (Resolve Studio): Preferences > System > General > External scripting using: Local.".into(),
+                        ]
+                    },
+                    detail: text,
+                    folder,
+                }
+            }
+            "premiere" => {
+                let ccx = dir.join("Premiere Pro").join("Lumagraft Panel.ccx");
+                let (installed, detail) = match editors::premiere::install_panel(&ccx) {
+                    Ok(t) => (true, t),
+                    Err(e) => (false, e.to_string()),
+                };
+                let lut = if shots.is_some() { "each clip's LUT from the Shots folder" } else { "the Lumagraft LUT" };
+                let mut steps = vec![];
+                if !installed {
+                    steps.push(format!("Install the panel once: double-click \"Lumagraft Panel.ccx\" in {}.", dir.join("Premiere Pro").display()));
+                }
+                steps.push("Restart Premiere Pro once so it lists the new LUT and panel.".into());
+                steps.push(format!("On one clip: Lumetri Color > Basic Correction > Input LUT, choose {lut}."));
+                if n > 1 || shots.is_none() {
+                    steps.push("Many clips: Window > UXP Plugins > Lumagraft, select that clip, Learn, select the rest, Apply.".into());
+                }
+                SendView {
+                    editor: editor.into(),
+                    headline: if installed { "LUT and Lumagraft panel installed for Premiere Pro.".into() } else { "LUT installed for Premiere Pro.".into() },
+                    steps,
+                    detail,
+                    folder,
+                }
+            }
+            "capcut" => {
+                // Opening the file manager is a convenience; the file is there either way.
+                let shown = self.reveal_capcut().unwrap_or_else(|e| e);
+                SendView {
+                    editor: editor.into(),
+                    headline: "The CapCut LUT is open in your file manager.".into(),
+                    steps: vec![
+                        "In CapCut: select the clip, Adjustment > LUT > Import, choose the highlighted file.".into(),
+                        "Leave intensity at 100 and CapCut's own log conversion off.".into(),
+                    ],
+                    detail: shown,
+                    folder,
+                }
+            }
+            other => return Err(format!("unknown editor '{other}'")),
+        })
+    }
+
     /// Show the CapCut LUT from the last export in Finder or Explorer, ready to import.
     pub fn reveal_capcut(&self) -> Result<String, String> {
         let (dir, _) = self.last_export.as_ref().ok_or("Export for CapCut first.")?;
@@ -529,6 +623,21 @@ pub fn reveal_capcut(state: tauri::State<AppState>) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn set_others(state: tauri::State<AppState>, paths: Vec<String>) -> usize {
+    lock(&state).set_others(&paths)
+}
+
+#[tauri::command(async)]
+pub fn send_to(state: tauri::State<AppState>, editor: String, name: String) -> Result<SendView, String> {
+    lock(&state).send(&editor, &name)
+}
+
+#[tauri::command]
+pub fn library_folder() -> String {
+    editors::library_dir().display().to_string()
+}
+
+#[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
     editors::reveal(Path::new(&path)).map_err(|e| e.to_string())
 }
@@ -589,6 +698,8 @@ mod tests {
         std::env::set_var("LUMAGRAFT_RESOLVE_SCRIPTS", dir.join("scripts"));
         std::env::set_var("LUMAGRAFT_RESOLVE_PYTHON", dir.join("no-resolve-python"));
         std::env::set_var("LUMAGRAFT_CAPCUT_LUT_DIR", dir.join("capcut-luts"));
+        std::env::set_var("LUMAGRAFT_LIBRARY", dir.join("library"));
+        std::env::set_var("LUMAGRAFT_UPIA", dir.join("no-upia"));
         let rs = ColorSpace::from_preset("slog3-sgamut3cine", SignalRange::Legal).unwrap();
         let ts = ColorSpace::from_preset("clog3-cinema", SignalRange::Legal).unwrap();
         let rc = WorkingConverter::new(rs);
@@ -658,6 +769,18 @@ mod tests {
         let job = std::fs::read_to_string(dir.join("bridge/job.tsv")).unwrap();
         assert_eq!(job.lines().filter(|l| !l.starts_with('#')).count(), 2, "hero and shot each get their LUT: {job}");
         assert!(job.contains("_graded.cube"));
+
+        // One click per editor, into the library folder, with the extra shot.
+        assert_eq!(s.set_others(&[c.display().to_string(), d.display().to_string()]), 1, "the hero is not an extra shot");
+        let r = s.send("resolve", "Warm Fade").unwrap();
+        assert!(r.headline.contains("waiting"), "{}", r.headline);
+        assert!(dir.join("library/Warm_Fade/Shots/shots.tsv").is_file());
+        let p = s.send("premiere", "Warm Fade").unwrap();
+        assert!(p.steps[0].contains("Lumagraft Panel.ccx"), "no installer here, so the manual install step is shown");
+        assert!(dir.join("library/Warm_Fade/Premiere Pro/Lumagraft Panel.ccx").is_file());
+        let k = s.send("capcut", "Warm Fade").unwrap();
+        assert!(k.steps[0].contains("Import"));
+        assert!(s.send("final-cut", "x").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
