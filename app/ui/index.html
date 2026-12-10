@@ -11,69 +11,65 @@
   <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i></span>Lumagraft</div>
   <div class="bar-right">
     <span class="pill" title="Lumagraft never connects to the internet. Everything is computed on this computer.">Works offline</span>
+    <button class="ghost" id="btn-settings">Settings</button>
     <button class="ghost" id="btn-accuracy">Verify accuracy</button>
   </div>
 </header>
 
 <main class="layout">
   <aside class="clips" aria-label="Clips">
+    <div class="step"><span class="num">1</span><div><h2>The look you like</h2><p class="hint-l">A graded clip, a frame grab or a photo</p></div></div>
     <section class="slot" data-role="reference" tabindex="0">
-      <div class="slot-head"><h2>Reference</h2><span class="hint">the graded look to copy</span></div>
-      <div class="drop"><div class="drop-empty"><strong>Drop the graded clip or still</strong><span>or click to choose</span></div></div>
+      <div class="drop"><div class="drop-empty"><strong>Drop the look here</strong><span>video or still, or click to choose</span></div></div>
     </section>
-    <section class="slot optional" data-role="source" tabindex="0">
-      <div class="slot-head"><h2>Reference, ungraded</h2><span class="hint">optional, makes it exact</span></div>
-      <div class="drop"><div class="drop-empty"><strong>Drop the same clip, ungraded</strong><span>without it the look is an estimate</span></div></div>
+    <button class="linkish add-source" id="btn-add-source">Have the same clip before grading? Add it for an exact copy</button>
+    <section class="slot optional hidden" data-role="source" tabindex="0">
+      <div class="slot-head"><h2>Same clip, before grading</h2><button class="linkish" id="btn-hide-source">Hide</button></div>
+      <div class="drop"><div class="drop-empty"><strong>Drop the ungraded clip</strong><span>makes the copy exact</span></div></div>
     </section>
+
+    <div class="step"><span class="num">2</span><div><h2>Your footage</h2><p class="hint-l">Drop one clip or a whole scene</p></div></div>
     <section class="slot" data-role="target" tabindex="0">
-      <div class="slot-head"><h2>Target</h2><span class="hint">your footage</span></div>
-      <div class="drop"><div class="drop-empty"><strong>Drop the clip to grade</strong><span>or click to choose</span></div></div>
+      <div class="drop"><div class="drop-empty"><strong>Drop your clips here</strong><span>log or normal footage, or click to choose</span></div></div>
     </section>
+    <div class="others hidden" id="others">
+      <div class="others-head"><span id="others-count"></span><button class="linkish" id="btn-others-clear">Clear</button></div>
+      <ul id="others-list"></ul>
+      <p class="hint-l">These are matched to the first clip's exposure and white balance, then get the look.</p>
+    </div>
+    <button class="linkish add-more hidden" id="btn-add-more">+ Add more clips from this scene</button>
   </aside>
 
   <section class="stage" aria-label="Preview">
     <div class="viewer" id="viewer">
       <div class="viewer-empty" id="viewer-empty">
-        <p class="lead">Add a reference and a target to see the match.</p>
-        <p>The preview splits your clip into before and after. Drag the divider to compare.</p>
+        <p class="lead">Drop the look you like, then your footage.</p>
+        <p>Lumagraft matches your clips to it. Check the before and after here, then send it to your editor.</p>
       </div>
       <div class="split hidden" id="split">
-        <img id="img-after" alt="Target after the match" draggable="false">
-        <div class="before-wrap" id="before-wrap"><img id="img-before" alt="Target before the match" draggable="false"></div>
+        <img id="img-after" alt="Your clip after the match" draggable="false">
+        <div class="before-wrap" id="before-wrap"><img id="img-before" alt="Your clip before the match" draggable="false"></div>
         <div class="divider" id="divider" role="slider" aria-label="Before and after divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0"><span></span></div>
         <span class="tag tag-l">Before</span><span class="tag tag-r">After</span>
       </div>
       <div class="busy hidden" id="busy"><div class="spinner"></div><span id="busy-text">Matching…</span></div>
     </div>
     <div class="transport">
-      <input type="range" id="scrub" min="0" max="1000" value="500" disabled aria-label="Position in the target clip">
+      <input type="range" id="scrub" min="0" max="1000" value="500" disabled aria-label="Position in your clip">
       <label class="check"><input type="checkbox" id="chk-weak" disabled> Show weak areas</label>
       <span class="weak-note" id="weak-note"></span>
     </div>
 
-    <div class="panel">
-      <div class="quality" id="quality">
-        <div class="q-empty">Match quality appears here.</div>
-      </div>
-      <div class="controls">
-        <div class="opts">
-          <label class="check"><input type="checkbox" id="opt-exposure" checked> Match exposure</label>
-          <label class="check"><input type="checkbox" id="opt-wb" checked> Match white balance</label>
-          <label class="check"><input type="checkbox" id="opt-skin" checked> Protect skin tones</label>
+    <div class="apply">
+      <div class="quality" id="quality"><span class="q-empty">The match quality shows here.</span></div>
+      <div class="send">
+        <div class="step inline"><span class="num">3</span><h2>Apply it</h2></div>
+        <div class="send-buttons">
+          <button class="primary" data-send="resolve" disabled>DaVinci Resolve</button>
+          <button class="primary" data-send="premiere" disabled>Premiere Pro</button>
+          <button class="primary" data-send="capcut" disabled>CapCut</button>
         </div>
-        <div class="export">
-          <div class="editors" role="group" aria-label="Export for">
-            <label class="chip"><input type="checkbox" value="resolve" checked><span>DaVinci Resolve</span></label>
-            <label class="chip"><input type="checkbox" value="premiere" checked><span>Premiere Pro</span></label>
-            <label class="chip"><input type="checkbox" value="capcut" checked><span>CapCut</span></label>
-          </div>
-          <button class="primary" id="btn-export" disabled>Export…</button>
-        </div>
-        <p class="export-note" id="export-note">Resolve gets a PowerGrade script, a DCTL and a LUT. Premiere gets a LUT and a helper panel. CapCut gets a LUT to import once by hand, because it has no plugin system.</p>
-        <div class="direct" role="group" aria-label="Work in the editor">
-          <button class="ghost" id="btn-resolve" disabled title="Puts this match on the clips selected in Resolve's timeline, as a new colour version">Apply in Resolve</button>
-          <button class="ghost" id="btn-shots" disabled title="Match other shots to the target clip, then apply them all">Match more shots…</button>
-        </div>
+        <button class="linkish" id="btn-export" disabled>Save the LUTs and files to a folder…</button>
       </div>
     </div>
   </section>

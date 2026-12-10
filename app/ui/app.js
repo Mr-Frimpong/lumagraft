@@ -4,7 +4,10 @@
 const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
-const state = { presets: [], clips: {}, match: null, busy: false, scrubTimer: null };
+const state = { presets: [], clips: {}, match: null, busy: false, scrubTimer: null, others: [], editFmt: {}, opts: { exposure: true, whiteBalance: true, skin: true } };
+const VIDEO_EXT = ["mov", "mp4", "mxf", "m4v", "mkv", "avi", "mts", "braw"];
+const STILL_EXT = ["png", "jpg", "jpeg", "tif", "tiff", "dpx", "exr", "bmp", "ppm", "heic", "webp"];
+const baseName = (p) => String(p).split(/[\\/]/).pop();
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmt = (n, d = 2) => Number(n).toFixed(d);
@@ -29,10 +32,12 @@ function setBusy(on, text) {
 function slotEl(role) { return document.querySelector(`.slot[data-role="${role}"]`); }
 
 function renderSlot(role) {
-  $("btn-shots").disabled = !(state.clips.target && state.clips.target.presetId);
   const el = slotEl(role);
   const c = state.clips[role];
   const drop = el.querySelector(".drop");
+  if (role === "source") el.classList.toggle("hidden", !c && !state.showSource);
+  $("btn-add-source").classList.toggle("hidden", !!c || !!state.showSource);
+  $("btn-add-more").classList.toggle("hidden", !state.clips.target);
   if (!c) {
     el.classList.remove("filled");
     drop.innerHTML = el.dataset.empty;
@@ -42,29 +47,44 @@ function renderSlot(role) {
   const wantDisplay = role === "reference";
   const options = state.presets.filter((p) => p.display === wantDisplay)
     .map((p) => `<option value="${p.id}" ${p.id === c.presetId ? "selected" : ""}>${esc(p.maker === "Display" ? p.label : p.maker + " " + p.label)}</option>`).join("");
-  const badge = { stated: "From file", guessed: "Guess", chosen: "Set by you", unknown: "Unknown" }[c.certainty];
+  const sure = c.certainty === "stated" || c.certainty === "chosen";
+  const label = c.presetId ? (state.presets.find((p) => p.id === c.presetId) || {}) : null;
+  const fmtName = label ? (label.maker === "Display" || !label.maker ? label.label : label.maker + " " + label.label) : "Format not known";
+  const editing = state.editFmt[role] || !c.presetId || (!sure && role !== "reference");
+  const kind = c.isImage ? "Still" : `${fmt(c.duration, 1)} s`;
   drop.innerHTML = `
     <div class="clip-meta">
       <div class="clip-top">
         <img class="thumb" src="${c.thumb}" alt="">
         <div class="clip-id">
           <div class="clip-name"><b title="${esc(c.path)}">${esc(c.name)}</b><button class="linkish" data-act="remove">Remove</button></div>
-          <dl class="facts">
-            <dt>Picture</dt><dd title="${esc(c.camera)}">${c.width}×${c.height}, ${c.bitDepth}-bit ${esc(c.codec)}</dd>
-            <dt>Curve</dt><dd title="${esc(c.curve)}">${c.curve ? esc(c.curve) : "not known"}</dd>
-            <dt>Gamut</dt><dd title="${esc(c.gamut)}">${c.gamut ? esc(c.gamut) : "not known"}</dd>
-          </dl>
+          <span class="hint-l">${c.width}×${c.height} · ${c.bitDepth}-bit ${esc(c.codec)} · ${kind}</span>
+          ${editing ? "" : `<div class="fmt-line"><span><b>${esc(fmtName)}</b> <span class="badge ${c.certainty}">${{ stated: "from file", chosen: "set by you", guessed: "guess", unknown: "unknown" }[c.certainty]}</span></span><button class="linkish" data-act="edit">Change</button></div>`}
         </div>
       </div>
+      ${editing ? `
       <div class="fmt">
-        <select data-act="preset" aria-label="Format of this clip">${c.presetId ? "" : '<option value="" selected disabled>Choose the format…</option>'}${options}</select>
+        <select data-act="preset" aria-label="Format of this clip">${c.presetId ? "" : '<option value="" selected disabled>Choose the camera format…</option>'}${options}</select>
         <select data-act="range" aria-label="Signal levels">
           <option value="video" ${c.range === "video" ? "selected" : ""}>Video</option>
           <option value="full" ${c.range === "full" ? "selected" : ""}>Full</option>
         </select>
       </div>
-      <div class="evidence ${c.certainty}" title="${esc(c.evidence)} File tags: transfer ${esc(c.tagTransfer)}, primaries ${esc(c.tagPrimaries)}, range ${esc(c.tagRange)}."><span class="badge ${c.certainty}">${badge}</span> ${esc(c.evidence)}</div>
+      <div class="evidence ${c.certainty}" title="${esc(c.evidence)} File tags: transfer ${esc(c.tagTransfer)}, primaries ${esc(c.tagPrimaries)}, range ${esc(c.tagRange)}.">${c.certainty === "guessed" ? "Please check: " : ""}${esc(c.evidence)}</div>` : ""}
     </div>`;
+}
+
+function renderOthers() {
+  $("others").classList.toggle("hidden", !state.others.length);
+  $("others-count").textContent = `${state.others.length} more clip${state.others.length === 1 ? "" : "s"}`;
+  $("others-list").innerHTML = state.others.map((p) => `<li title="${esc(p)}">${esc(baseName(p))}</li>`).join("");
+}
+
+async function setOthers(list) {
+  const hero = state.clips.target && state.clips.target.path;
+  state.others = [...new Set(list)].filter((p) => p !== hero);
+  try { await invoke("set_others", { paths: state.others }); } catch (e) { toast(String(e), true); }
+  renderOthers();
 }
 
 async function loadClip(role, path) {
@@ -82,12 +102,26 @@ async function loadClip(role, path) {
 }
 
 async function chooseFile(role) {
-  const path = await T.dialog.open({
-    multiple: false,
-    title: { reference: "Choose the graded reference", source: "Choose the reference before grading", target: "Choose the clip to grade" }[role],
-    filters: [{ name: "Video and stills", extensions: ["mov", "mp4", "mxf", "m4v", "mkv", "avi", "mts", "png", "jpg", "jpeg", "tif", "tiff", "dpx", "exr", "bmp", "ppm"] }, { name: "All files", extensions: ["*"] }],
+  const many = role === "target";
+  const picked = await T.dialog.open({
+    multiple: many,
+    title: { reference: "Choose the look you like", source: "Choose the same clip before grading", target: "Choose your clips" }[role],
+    filters: [{ name: role === "target" ? "Video" : "Video and stills", extensions: role === "target" ? VIDEO_EXT.concat(STILL_EXT) : VIDEO_EXT.concat(STILL_EXT) }, { name: "All files", extensions: ["*"] }],
   });
-  if (path) await loadClip(role, typeof path === "string" ? path : path.path);
+  const paths = [].concat(picked || []).map((p) => (typeof p === "string" ? p : p.path));
+  if (!paths.length) return;
+  if (role === "target") await addFootage(paths);
+  else await loadClip(role, paths[0]);
+}
+
+// The first clip is the one shown and matched to the look; the rest follow it.
+async function addFootage(paths) {
+  if (!state.clips.target) {
+    await loadClip("target", paths[0]);
+    if (!state.clips.target) return;
+    paths = paths.slice(1);
+  }
+  if (paths.length) await setOthers(state.others.concat(paths));
 }
 
 document.querySelectorAll(".slot").forEach((el) => {
@@ -98,10 +132,14 @@ document.querySelectorAll(".slot").forEach((el) => {
     if (act === "remove") {
       await invoke("clear_clip", { role });
       delete state.clips[role];
+      delete state.editFmt[role];
       renderSlot(role);
       clearMatch();
       await maybeMatch();
-    } else if (!state.clips[role]) {
+    } else if (act === "edit") {
+      state.editFmt[role] = true;
+      renderSlot(role);
+    } else if (!state.clips[role] && !(ev.target.closest && ev.target.closest("select"))) {
       chooseFile(role);
     }
   });
@@ -120,6 +158,14 @@ document.querySelectorAll(".slot").forEach((el) => {
   });
 });
 
+async function dropped(role, paths) {
+  if (!role) role = !state.clips.reference ? "reference" : "target";
+  if (role === "target") return addFootage(paths);
+  await loadClip(role, paths[0]);
+  // A look plus footage dropped together: the rest is footage.
+  if (role === "reference" && paths.length > 1) await addFootage(paths.slice(1));
+}
+
 // Native drag and drop: Tauri reports the file paths and the drop position.
 if (T.webview && T.webview.getCurrentWebview) {
   T.webview.getCurrentWebview().onDragDropEvent((ev) => {
@@ -131,9 +177,7 @@ if (T.webview && T.webview.getCurrentWebview) {
     if (p.type === "over" || p.type === "enter") {
       if (slot) slot.classList.add("over");
     } else if (p.type === "drop" && p.paths && p.paths.length) {
-      // Dropped outside a slot: fill the first empty one, reference first.
-      const role = slot ? slot.dataset.role : ["reference", "target", "source"].find((r) => !state.clips[r]);
-      if (role) loadClip(role, p.paths[0]);
+      dropped(slot ? slot.dataset.role : null, p.paths);
     }
   });
 }
@@ -145,8 +189,7 @@ function clearMatch() {
   $("split").classList.add("hidden");
   $("viewer-empty").classList.remove("hidden");
   $("quality").innerHTML = '<div class="q-empty">Match quality appears here.</div>';
-  $("btn-export").disabled = true;
-  $("btn-resolve").disabled = true;
+  setSendEnabled(false);
   $("scrub").disabled = true;
   $("chk-weak").disabled = true;
   $("chk-weak").checked = false;
@@ -159,12 +202,12 @@ function ready() {
 }
 
 function options() {
-  return { exposure: $("opt-exposure").checked, whiteBalance: $("opt-wb").checked, skin: $("opt-skin").checked, frames: 5 };
+  return { ...state.opts, frames: 5 };
 }
 
 async function maybeMatch() {
   if (!ready()) { clearMatch(); return; }
-  setBusy(true, state.clips.source ? "Recovering the grade…" : "Estimating the look…");
+  setBusy(true, state.clips.source ? "Copying the grade…" : "Matching the look…");
   try {
     state.match = await invoke("match_now", { options: options() });
     renderMatch();
@@ -201,29 +244,32 @@ function renderMatch() {
   const cls = { "Exact match": "exact", "Close match": "close", "Approximate": "approx", "Estimate": "estimate", "Weak": "weak" }[m.label] || "approx";
   const paired = m.mode === "paired";
   const verdict = paired
-    ? (m.meetsThresholds ? `Within the accuracy limits (mean under ${fmt(m.thresholdMean, 1)}, 99th percentile under ${fmt(m.thresholdP99, 1)})` : "Outside the accuracy limits")
-    : "Estimated from the graded picture alone. Add the reference before grading for an exact copy.";
+    ? (m.meetsThresholds ? `An exact copy of the grade: average difference ΔE ${fmt(m.mean)}, too small to see.` : `Close, but outside the exact-copy limits (ΔE ${fmt(m.mean)}).`)
+    : "Matched from the look alone, so it is a close estimate. Add the same clip before grading for an exact copy.";
   $("quality").innerHTML = `
-    <div class="q-top"><span class="q-label ${cls}">${esc(m.label)}</span><span class="q-score">confidence ${fmt(m.score, 0)} / 100</span><button class="linkish" id="btn-report">Full report</button></div>
-    <div class="evidence ${paired && m.meetsThresholds ? "" : "guessed"}">${esc(verdict)}</div>
+    <div class="q-top"><span class="q-label ${cls}">${esc(m.label)}</span><button class="linkish" id="btn-report">Details</button></div>
+    <div class="q-line">${esc(verdict)}</div>`;
+  $("btn-report").addEventListener("click", () => openDialog("Match details", `
     <div class="q-grid">
       <div><span>${paired ? "Mean ΔE" : "Fit spread"}</span><b>${fmt(m.mean)}</b></div>
-      <div><span>99th pct</span><b>${fmt(m.p99)}</b></div>
+      <div><span>99th percentile</span><b>${fmt(m.p99)}</b></div>
+      <div><span>Confidence</span><b>${fmt(m.score, 0)} / 100</b></div>
       <div><span>Colours covered</span><b>${fmt(m.coverage * 100, 0)} %</b></div>
       <div><span>Skin ΔE</span><b>${m.skinMean == null ? "n/a" : fmt(m.skinMean)}</b></div>
-      <div><span>Exposure</span><b>${m.exposureStops >= 0 ? "+" : ""}${fmt(m.exposureStops)} stops</b></div>
-      <div><span>White balance</span><b>R ×${fmt(m.wbRed)}  B ×${fmt(m.wbBlue)}</b></div>
+      <div><span>Exposure / WB</span><b>${m.exposureStops >= 0 ? "+" : ""}${fmt(m.exposureStops)} st · R×${fmt(m.wbRed)} B×${fmt(m.wbBlue)}</b></div>
     </div>
-    <ul class="q-reasons">${m.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`;
-  $("btn-report").addEventListener("click", () => openDialog("Match report", `<pre>${esc(m.report)}</pre>`));
-  $("btn-export").disabled = false;
-  $("btn-resolve").disabled = false;
+    <ul class="q-reasons">${m.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+    <h3>Full report</h3><pre>${esc(m.report)}</pre>`));
+  setSendEnabled(true);
   $("chk-weak").disabled = false;
   const t = state.clips.target;
   $("scrub").disabled = t.isImage || !(t.duration > 0);
 }
 
-["opt-exposure", "opt-wb", "opt-skin"].forEach((id) => $(id).addEventListener("change", maybeMatch));
+function setSendEnabled(on) {
+  document.querySelectorAll("[data-send]").forEach((b) => { b.disabled = !on; });
+  $("btn-export").disabled = !on;
+}
 $("chk-weak").addEventListener("change", () => { if (state.match) showPreview(state.match.preview); });
 
 $("scrub").addEventListener("input", () => {
@@ -267,78 +313,58 @@ function openDialog(title, html) {
 }
 $("dlg-close").addEventListener("click", () => $("dlg").close());
 
-$("btn-export").addEventListener("click", async () => {
-  const editors = [...document.querySelectorAll(".editors input:checked")].map((i) => i.value);
-  if (!editors.length) { toast("Choose at least one editor to export for.", true); return; }
-  const dir = await T.dialog.open({ directory: true, title: "Choose a folder for the exported files" });
-  if (!dir) return;
-  const ref = state.clips.reference;
-  const name = ref.name.replace(/\.[^.]+$/, "");
+const lookName = () => (state.clips.reference ? state.clips.reference.name.replace(/\.[^.]+$/, "") : "Look");
+
+// Step 3: one click per editor. Files go to the Lumagraft folder; no questions.
+document.querySelectorAll("[data-send]").forEach((btn) => btn.addEventListener("click", async () => {
+  const editor = btn.dataset.send;
+  const title = { resolve: "DaVinci Resolve", premiere: "Premiere Pro", capcut: "CapCut" }[editor];
+  const n = 1 + state.others.length;
+  setBusy(true, n > 1 ? `Matching ${n} clips for ${title}…` : `Sending to ${title}…`);
   try {
-    const files = await invoke("export_bundle", { dir, name, editors });
-    const capcut = editors.includes("capcut")
-      ? `<div class="dlg-actions"><button class="primary" id="btn-capcut">Show the CapCut LUT</button></div><p class="export-note">In CapCut: select the clip, Adjustment &gt; LUT &gt; Import, choose that file. CapCut has no plugin system, so this one import is by hand.</p>`
-      : "";
-    openDialog("Exported", `<p>${files.length} files written to <b>${esc(dir)}</b>. Each editor's folder has a short README with the steps.</p>${capcut}<ul class="files">${files.map((f) => `<li>${esc(f.replace(dir, "").replace(/^[\\/]/, ""))}</li>`).join("")}</ul>`);
-    if (capcut) $("btn-capcut").addEventListener("click", async () => {
-      try { await invoke("reveal_capcut"); } catch (e) { toast(String(e), true); }
-    });
-  } catch (e) { toast(String(e), true); }
-});
-
-// ---------- working inside the editors ----------
-
-const refName = () => (state.clips.reference ? state.clips.reference.name.replace(/\.[^.]+$/, "") : "Look");
-
-$("btn-resolve").addEventListener("click", async () => {
-  setBusy(true, "Sending to Resolve…");
-  try {
-    const msg = await invoke("apply_in_resolve", { name: refName() });
-    openDialog("DaVinci Resolve", `<pre>${esc(msg)}</pre><p class="export-note">Lumagraft adds a colour version called "Lumagraft" to each clip, so the clip's own grade stays in its first version. Select the clips in Resolve's timeline first; with none selected it uses the clip under the playhead.</p>`);
+    const r = await invoke("send_to", { editor, name: lookName() });
+    openDialog(title, `
+      <p class="q-label ${r.headline.startsWith("Applied") || r.headline.includes("installed") || r.headline.includes("open") ? "close" : "approx"}" style="font-size:15px">${esc(r.headline)}</p>
+      ${r.steps.length ? `<ol class="steps">${r.steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : ""}
+      <div class="dlg-actions"><button class="ghost" id="btn-folder">Show the files</button></div>
+      <details><summary class="hint-l">Technical details</summary><pre>${esc(r.detail)}</pre></details>`);
+    $("btn-folder").addEventListener("click", () => invoke("reveal_path", { path: r.folder }).catch((e) => toast(String(e), true)));
   } catch (e) { toast(String(e), true); }
   setBusy(false);
+}));
+
+$("btn-export").addEventListener("click", async () => {
+  const dir = await T.dialog.open({ directory: true, title: "Choose a folder for the LUTs and files" });
+  if (!dir) return;
+  try {
+    const files = await invoke("export_bundle", { dir, name: lookName(), editors: ["resolve", "premiere", "capcut"] });
+    openDialog("Saved", `<p>${files.length} files written to <b>${esc(dir)}</b>. Each editor's folder has a short README.</p><ul class="files">${files.map((f) => `<li>${esc(f.replace(dir, "").replace(/^[\\/]/, ""))}</li>`).join("")}</ul>`);
+  } catch (e) { toast(String(e), true); }
 });
 
-const shots = { list: [] };
-function renderShots(extra) {
-  const hero = state.clips.target;
-  openDialog("Match more shots", `
-    <p>Other shots are brought to the exposure and white balance of the Target clip <b>${esc(hero ? hero.name : "")}</b>${state.match ? ", and get the matched look as well" : ""}.</p>
-    <div class="dlg-actions">
-      <button class="ghost" id="sh-add">Add clips…</button>
-      <button class="ghost" id="sh-resolve">Get clips sent from Resolve</button>
-      <button class="ghost" id="sh-clear"${shots.list.length ? "" : " disabled"}>Clear</button>
-    </div>
-    <ul class="shot-list">${shots.list.map((p) => `<li><span>${esc(p.split(/[\\/]/).pop())}</span><span class="hint">${esc(p)}</span></li>`).join("") || '<li><span class="hint">No shots yet.</span></li>'}</ul>
-    <div class="dlg-actions"><button class="primary" id="sh-run"${shots.list.length ? "" : " disabled"}>Match ${shots.list.length || ""} shot${shots.list.length === 1 ? "" : "s"}…</button></div>
-    ${extra || ""}`);
-  $("sh-add").addEventListener("click", async () => {
-    const picked = await T.dialog.open({ multiple: true, title: "Choose the shots to match", filters: [{ name: "Video", extensions: ["mov", "mp4", "mxf", "m4v", "mkv", "avi", "mts"] }, { name: "All files", extensions: ["*"] }] });
-    for (const p of [].concat(picked || [])) { const path = typeof p === "string" ? p : p.path; if (!shots.list.includes(path)) shots.list.push(path); }
-    renderShots();
-  });
-  $("sh-resolve").addEventListener("click", async () => {
-    try {
-      for (const p of await invoke("resolve_clips")) if (!shots.list.includes(p) && (!hero || p !== hero.path)) shots.list.push(p);
-      renderShots();
-    } catch (e) { renderShots(`<p class="export-note">${esc(String(e))}</p>`); }
-  });
-  $("sh-clear").addEventListener("click", () => { shots.list = []; renderShots(); });
-  $("sh-run").addEventListener("click", async () => {
-    const dir = await T.dialog.open({ directory: true, title: "Choose a folder for the shot LUTs" });
-    if (!dir) return;
-    try {
-      const r = await invoke("match_shots", { shots: shots.list, dir });
-      renderShots(`<h3>Result</h3><pre>${esc(r.report)}</pre>
-        <div class="dlg-actions"><button class="primary" id="sh-apply">Apply all in Resolve</button></div>
-        <p class="export-note">Each shot's LUT is in ${esc(r.folder)}${r.withLook ? " (the _graded files include the look)" : ""}. For Premiere or CapCut, use those files as the clip's LUT.</p>`);
-      $("sh-apply").addEventListener("click", async () => {
-        try { openDialog("DaVinci Resolve", `<pre>${esc(await invoke("apply_shots_in_resolve"))}</pre>`); } catch (e) { toast(String(e), true); }
-      });
-    } catch (e) { toast(String(e), true); }
-  });
-}
-$("btn-shots").addEventListener("click", () => renderShots());
+$("btn-add-source").addEventListener("click", () => { state.showSource = true; renderSlot("source"); });
+$("btn-hide-source").addEventListener("click", async (ev) => {
+  ev.stopPropagation();
+  state.showSource = false;
+  if (state.clips.source) { await invoke("clear_clip", { role: "source" }); delete state.clips.source; await maybeMatch(); }
+  renderSlot("source");
+});
+$("btn-add-more").addEventListener("click", async () => {
+  const picked = await T.dialog.open({ multiple: true, title: "Choose more clips from this scene", filters: [{ name: "Video", extensions: VIDEO_EXT }, { name: "All files", extensions: ["*"] }] });
+  const paths = [].concat(picked || []).map((p) => (typeof p === "string" ? p : p.path));
+  if (paths.length) await setOthers(state.others.concat(paths));
+});
+$("btn-others-clear").addEventListener("click", () => setOthers([]));
+
+$("btn-settings").addEventListener("click", () => {
+  const o = state.opts;
+  openDialog("Settings", `<div class="opts">
+    <label class="check"><input type="checkbox" data-opt="exposure" ${o.exposure ? "checked" : ""}> Match exposure</label>
+    <label class="check"><input type="checkbox" data-opt="whiteBalance" ${o.whiteBalance ? "checked" : ""}> Match white balance</label>
+    <label class="check"><input type="checkbox" data-opt="skin" ${o.skin ? "checked" : ""}> Protect skin tones</label>
+    <p class="hint-l">All on is right for almost every clip. Sent files are kept in ${esc(state.library || "the Lumagraft folder in Movies or Videos")}.</p></div>`);
+  document.querySelectorAll("[data-opt]").forEach((i) => i.addEventListener("change", () => { state.opts[i.dataset.opt] = i.checked; maybeMatch(); }));
+});
 
 $("btn-accuracy").addEventListener("click", async () => {
   openDialog("Verify accuracy", "<p>Measuring on built-in test footage with known answers. This takes about a minute and uses no internet.</p>");
@@ -364,11 +390,14 @@ $("btn-accuracy").addEventListener("click", async () => {
   setCut(50);
   try {
     state.presets = await invoke("list_presets");
+    state.library = await invoke("library_folder");
     await invoke("tool_status");
     for (const [role, path] of await invoke("launch_files")) {
       state.busy = false;
+      if (role === "source") state.showSource = true;
       await loadClip(role, path);
     }
+    renderSlot("source");
   } catch (e) {
     toast(String(e), true);
   }
