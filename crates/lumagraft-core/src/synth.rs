@@ -154,9 +154,19 @@ pub enum Look {
     Bleach,
     /// Warm, faded vintage look with lifted blacks and a hue twist.
     WarmFade,
+    /// Extreme: nearly black and white, very hard contrast.
+    Noir,
+    /// Extreme: "day for night", 1.5 stops darker and strongly blue.
+    DayForNight,
+    /// Extreme: cross-processed film, green shadows, yellow highlights, big hue twist.
+    CrossProcess,
+    /// Extreme: crushed blacks and clipped-looking highlights, saturated.
+    Crushed,
 }
 
 pub const ALL_LOOKS: [Look; 4] = [Look::Neutral, Look::TealOrange, Look::Bleach, Look::WarmFade];
+/// Heavy looks used by the scenario tests, beyond the everyday ones above.
+pub const EXTREME_LOOKS: [Look; 4] = [Look::Noir, Look::DayForNight, Look::CrossProcess, Look::Crushed];
 
 fn tone(x: f64, contrast: f64, pivot: f64, shoulder: f64, toe_lift: f64) -> f64 {
     // Contrast around mid grey in log, then a smooth shoulder to 1.0.
@@ -173,6 +183,10 @@ impl Look {
             Look::TealOrange => "teal-orange",
             Look::Bleach => "bleach",
             Look::WarmFade => "warm-fade",
+            Look::Noir => "noir",
+            Look::DayForNight => "day-for-night",
+            Look::CrossProcess => "cross-process",
+            Look::Crushed => "crushed",
         }
     }
 
@@ -185,6 +199,10 @@ impl Look {
             Look::TealOrange => (1.30, 0.19, 0.92, 0.0),
             Look::Bleach => (1.45, 0.20, 0.55, 0.0),
             Look::WarmFade => (1.05, 0.22, 0.85, 0.035),
+            Look::Noir => (1.75, 0.20, 0.08, 0.0),
+            Look::DayForNight => (1.20, 0.07, 0.45, 0.01),
+            Look::CrossProcess => (1.50, 0.21, 1.25, 0.02),
+            Look::Crushed => (1.95, 0.20, 1.35, 0.0),
         };
         let mut c = [lin_ap1[0].max(0.0), lin_ap1[1].max(0.0), lin_ap1[2].max(0.0)];
         let y = lum(c).max(1e-9);
@@ -201,16 +219,20 @@ impl Look {
             Look::TealOrange => ([0.86, 1.02, 1.12], [1.08, 1.0, 0.88]),
             Look::Bleach => ([0.97, 1.0, 1.05], [0.98, 1.0, 1.03]),
             Look::WarmFade => ([1.06, 1.0, 0.92], [1.07, 1.01, 0.90]),
+            Look::Noir => ([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]),
+            Look::DayForNight => ([0.70, 0.92, 1.40], [0.75, 0.95, 1.30]),
+            Look::CrossProcess => ([0.88, 1.15, 0.95], [1.12, 1.08, 0.72]),
+            Look::Crushed => ([0.95, 1.0, 1.04], [1.04, 1.0, 0.95]),
         };
         for k in 0..3 {
             c[k] *= 1.0 + (sh[k] - 1.0) * shadow + (hi[k] - 1.0) * high;
         }
         // Hue twist: rotate chroma slightly, more for saturated colours.
-        if *self == Look::WarmFade || *self == Look::TealOrange {
+        if matches!(self, Look::WarmFade | Look::TealOrange | Look::CrossProcess) {
             let y2 = lum(c);
             let (u, v) = (c[0] - y2, c[2] - y2);
             let chroma = (u * u + v * v).sqrt() / y2.max(1e-6);
-            let ang = if *self == Look::WarmFade { 0.10 } else { -0.06 } * smoothstep(0.0, 0.8, chroma);
+            let ang = match self { Look::WarmFade => 0.10, Look::CrossProcess => 0.30, _ => -0.06 } * smoothstep(0.0, 0.8, chroma);
             let (sn, cs) = ang.sin_cos();
             let (u2, v2) = (u * cs - v * sn, u * sn + v * cs);
             let r = y2 + u2;

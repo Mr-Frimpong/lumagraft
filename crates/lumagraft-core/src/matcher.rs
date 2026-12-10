@@ -67,7 +67,8 @@ impl LookModel {
     /// Compose with a camera's conversion into one LUT: camera signal -> display signal.
     pub fn bake(&self, target: ColorSpace, gains: Vec3, size: usize) -> Lut3D {
         let conv = WorkingConverter::new(target);
-        let mut lut = Lut3D::from_fn(size, |p| self.apply_clip(&conv, p, gains));
+        // Coarse LUTs are fitted between the nodes as well (see Lut3D::fit_from_fn).
+        let mut lut = if size <= 33 { Lut3D::fit_from_fn(size, |p| self.apply_clip(&conv, p, gains), 12) } else { Lut3D::from_fn(size, |p| self.apply_clip(&conv, p, gains)) };
         lut.title = format!("Lumagraft: {} to {}", target.label(), self.display.label());
         lut
     }

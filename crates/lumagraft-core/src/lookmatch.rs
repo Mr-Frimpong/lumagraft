@@ -316,6 +316,37 @@ pub enum TransferMethod {
     Auto,
 }
 
+/// The most a look estimated from another picture may move mid-grey
+/// lightness (CIE L*). A bigger difference between the two pictures is far more
+/// often the scene (night against day, a dark room against a beach) than the
+/// grade, so beyond this the footage keeps its own brightness.
+pub const MAX_KEY_SHIFT: f64 = 10.0;
+
+/// Keep the footage's own key: undo any shift of median lightness beyond
+/// [`MAX_KEY_SHIFT`], smoothly so black stays black and white stays white.
+pub fn limit_key_shift(x: &[Vec3], moved: &mut [Vec3]) {
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    };
+    if x.is_empty() {
+        return;
+    }
+    let mx = median(&mut x.iter().map(|p| p[0]).collect());
+    let mm = median(&mut moved.iter().map(|p| p[0]).collect());
+    let shift = mm - mx;
+    let excess = shift - shift.clamp(-MAX_KEY_SHIFT, MAX_KEY_SHIFT);
+    if excess == 0.0 {
+        return;
+    }
+    for p in moved.iter_mut() {
+        // Full correction at mid-grey, none at L* 0 and 100.
+        let t = (p[0] / 100.0).clamp(0.0, 1.0);
+        let w = (4.0 * t * (1.0 - t)).min(1.0);
+        p[0] = (p[0] - excess * w).clamp(0.0, 100.0);
+    }
+}
+
 /// Scene distance (after the content-robust transfer) up to which the scenes
 /// count as alike, and from which they count as different. Set from the
 /// measurements in `tests/refonly_explore.rs`: alike scenes measured 0.7-2.9,
@@ -351,6 +382,7 @@ pub fn fit_reference_only(
     let r: Vec<Vec3> = rf.iter().map(|p| labc.lab(*p)).collect();
 
     let mut scene_note = None;
+    let mut key_note: Option<String> = None;
     // How much of the reference's own colours to copy (1 = all, as in plain transport).
     let mut share = 1.0;
     let mut moved = match method {
@@ -359,7 +391,23 @@ pub fn fit_reference_only(
         TransferMethod::NeutralAxis(t) => neutral_axis_transfer(&x, &r, t),
         TransferMethod::Auto => {
             let robust = neutral_axis_transfer(&x, &r, 0.0);
-            let d = distribution_distance(&subsample(&robust, 12_000), &subsample(&r, 12_000));
+            let d0 = distribution_distance(&subsample(&robust, 12_000), &subsample(&r, 12_000));
+            // A hard-contrast look changes the lightness spread but not the
+            // middle, so when the middles agree also judge with lightness
+            // matched. When they differ (night footage, a day reference) the
+            // lightness difference is taken as the scene's and counts.
+            let med = |v: &[Vec3]| {
+                let mut l: Vec<f64> = v.iter().map(|p| p[0]).collect();
+                l.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                l[l.len() / 2]
+            };
+            let d = if (med(&x) - med(&r)).abs() <= MAX_KEY_SHIFT {
+                let probe = neutral_axis_transfer(&x, &r, 1.0);
+                d0.min(distribution_distance(&subsample(&probe, 12_000), &subsample(&r, 12_000)))
+            } else {
+                key_note = Some(format!("Your footage is much {} than the look's picture, so it keeps its own brightness and only the look's colour and contrast were copied. If the look itself is meant to be much darker or brighter (day for night, for example), add the look's ungraded clip for an exact copy.", if med(&x) < med(&r) { "darker" } else { "brighter" }));
+                d0
+            };
             let w = transport_share(d);
             share = w;
             scene_note = Some(if w >= 1.0 {
@@ -378,6 +426,10 @@ pub fn fit_reference_only(
         }
     };
 
+    if method == TransferMethod::Auto {
+        limit_key_shift(&x, &mut moved);
+    }
+
     // Skin: match the target's skin tones to the reference's skin tones on their own,
     // so a global shift driven by, say, a lot of foliage cannot drag faces with it.
     let mut notes = Vec::new();
@@ -385,30 +437,29 @@ pub fn fit_reference_only(
     if let Some(n) = scene_note.take() {
         notes.push(n);
     }
-    // Different scenes: the reference's skin is someone else's skin under other
-    // light, so it is copied only as far as the rest of its colours are.
-    if opt.protect_skin && matches!(method, TransferMethod::OptimalTransport | TransferMethod::Auto) && share > 0.0 {
+    if let Some(n) = key_note.take() {
+        notes.push(n);
+    }
+    // Skin keeps the person's own skin tone. Copying the reference's skin
+    // distribution would turn one person's complexion into another's (measured:
+    // light skin graded from a medium-skin reference moved by ΔE 7.9). Skin
+    // pixels get only what the grade does to every colour: its tint per
+    // lightness, its saturation and, as far as the scenes are alike, its tone.
+    if opt.protect_skin && matches!(method, TransferMethod::OptimalTransport | TransferMethod::Auto) {
         let xs: Vec<f64> = x.iter().map(|p| skin_weight(*p)).collect();
-        let x_idx: Vec<usize> = (0..x.len()).filter(|i| xs[*i] > 0.5).collect();
-        let r_skin: Vec<Vec3> = r.iter().copied().filter(|p| skin_weight(*p) > 0.5).collect();
-        let enough = |n: usize, total: usize| n >= 300 && n as f64 >= 0.004 * total as f64;
-        if enough(x_idx.len(), x.len()) && enough(r_skin.len(), r.len()) {
-            let x_skin: Vec<Vec3> = x_idx.iter().map(|i| x[*i]).collect();
-            let skin_moved = distribution_transfer(&x_skin, &r_skin, opt.iterations, 0x534B);
-            for (k, &i) in x_idx.iter().enumerate() {
-                let w = ((xs[i] - 0.5) * 2.0).clamp(0.0, 1.0) * share;
-                for c in 0..3 {
-                    moved[i][c] = moved[i][c] * (1.0 - w) + skin_moved[k][c] * w;
+        let n_skin = xs.iter().filter(|w| **w > 0.5).count();
+        if n_skin >= 50 {
+            let own = neutral_axis_transfer(&x, &r, 0.0);
+            for i in 0..x.len() {
+                let w = ((xs[i] - 0.5) * 2.0).clamp(0.0, 1.0);
+                if w > 0.0 {
+                    for c in 0..3 {
+                        moved[i][c] = moved[i][c] * (1.0 - w) + own[i][c] * w;
+                    }
+                    weights[i] = 1.0 + 3.0 * w;
                 }
-                weights[i] = 1.0 + 3.0 * w;
             }
-            notes.push(format!(
-                "Skin tones matched as their own region ({:.1} % of the target, {:.1} % of the reference).",
-                100.0 * x_idx.len() as f64 / x.len() as f64,
-                100.0 * r_skin.len() as f64 / r.len() as f64
-            ));
-        } else {
-            notes.push("Not enough skin in both clips to match skin separately.".to_string());
+            notes.push(format!("Skin tones ({:.1} % of your footage) keep their own complexion; only the grade's tint, saturation and contrast were applied to them.", 100.0 * n_skin as f64 / x.len() as f64));
         }
     }
 
