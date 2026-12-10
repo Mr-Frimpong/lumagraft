@@ -21,6 +21,11 @@ pub struct LookModel {
     pub display: ColorSpace,
     /// Sample weight that reached each lattice node while fitting.
     pub support: Vec<f32>,
+    /// How much of the look to use, 0..1: 1 is the full match, 0 the footage with
+    /// a plain neutral rendering (no look). Colourists often settle between the
+    /// two; it goes into every export.
+    pub strength: f64,
+    neutral: crate::lookmatch::NeutralRender,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,7 +59,12 @@ impl LookModel {
     pub fn apply_working(&self, w: Vec3) -> Vec3 {
         let b = self.baseline.eval(w);
         let d = self.lut.apply(w);
-        let o = [b[0] + d[0], b[1] + d[1], b[2] + d[2]];
+        let mut o = [b[0] + d[0], b[1] + d[1], b[2] + d[2]];
+        if self.strength < 1.0 {
+            let n = self.neutral.render_working(w);
+            let s = self.strength.max(0.0);
+            o = [n[0] + (o[0] - n[0]) * s, n[1] + (o[1] - n[1]) * s, n[2] + (o[2] - n[2]) * s];
+        }
         [o[0].clamp(0.0, 1.0), o[1].clamp(0.0, 1.0), o[2].clamp(0.0, 1.0)]
     }
 
@@ -113,7 +123,7 @@ pub fn fit_model(samples: &[Sample], display: ColorSpace, opt: &FitOptions) -> (
         })
         .collect();
     let res = fit_lut(&resid, opt);
-    (LookModel { baseline, lut: res.lut.clone(), display, support: res.support.clone() }, res)
+    (LookModel { baseline, lut: res.lut.clone(), display, support: res.support.clone(), strength: 1.0, neutral: crate::lookmatch::NeutralRender::new(display) }, res)
 }
 
 /// Is this signal value at (or within a code value of) the edge of its range?
@@ -203,4 +213,35 @@ pub fn fit_paired_opts(
 pub fn compare_display(a: &[Vec3], b: &[Vec3], display: ColorSpace) -> DeStats {
     let labc = LabConverter::new(display);
     de_stats(a.iter().zip(b).map(|(x, y)| delta_e_2000(labc.lab(*x), labc.lab(*y))).collect())
+}
+
+#[cfg(test)]
+mod strength_tests {
+    use super::*;
+    use crate::synth::{scene_ap1, Scene};
+
+    #[test]
+    fn strength_blends_from_neutral_to_full() {
+        let display = ColorSpace::rec709();
+        let space = ColorSpace::from_preset("vlog-vgamut", crate::colorspace::SignalRange::Full).unwrap();
+        let conv = crate::colorspace::WorkingConverter::new(space);
+        let lin = scene_ap1(Scene::General, 4000, 3);
+        let src: Vec<Vec3> = lin.iter().map(|l| conv.from_linear_ap1(*l)).collect();
+        let graded: Vec<Vec3> = lin.iter().map(|l| crate::synth::Look::TealOrange.apply(*l)).collect();
+        let render = crate::lookmatch::NeutralRender::new(display);
+        let (mut m, _) = fit_paired(&src, space, &graded, display, &FitOptions::default());
+        let w = [0.4, 0.38, 0.33];
+        let full = m.apply_working(w);
+        m.strength = 0.0;
+        let none = m.apply_working(w);
+        let n = render.render_working(w);
+        for c in 0..3 {
+            assert!((none[c] - n[c].clamp(0.0, 1.0)).abs() < 1e-9);
+        }
+        m.strength = 0.5;
+        let half = m.apply_working(w);
+        for c in 0..3 {
+            assert!((half[c] - (none[c] + full[c]) / 2.0).abs() < 1e-6);
+        }
+    }
 }

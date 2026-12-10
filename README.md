@@ -12,7 +12,8 @@ no upload, no internet connection needed.
 2. Drop your footage: one clip or a whole scene.
    Clip too dark, too bright or off-colour? Under the preview, set the
    exposure and click "Pick white / grey" on something white or grey: it is
-   fixed before the look is matched.
+   fixed before the look is matched. Then set "Look strength": the full look
+   is often too much, and 70-90 % usually keeps skin believable.
 3. Check the before / after, then click DaVinci Resolve, Premiere Pro or
    CapCut. Keep editing and export as usual.
 

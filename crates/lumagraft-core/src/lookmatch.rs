@@ -38,6 +38,7 @@ impl Default for RefOnlyOptions {
 }
 
 /// A plain, neutral scene-to-display rendering used as the starting point.
+#[derive(Clone, Debug)]
 pub struct NeutralRender {
     to_display: Mat3,
     from_display: Mat3,

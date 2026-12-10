@@ -200,6 +200,18 @@ Space Transform, 3 Primary Color Correction, 4 Gradient Power Windows,
     look's ungraded clip given, exposure and white balance are matched
     automatically as before, and the slider adds on top.
 
+24. **Look strength, from Arthur Cyiza's workflow** (done, D46). You asked
+    for his level of grading. His own tutorial (YouTube, "Premiere Just Made
+    Color Grading So Much Easier", Oct 2026) is four steps: one look on the
+    whole video, adjust each scene, fix single shots, then dial the look back
+    until it sits between the original and the full look (skin believable,
+    whites white). His LUT guide says 70-80 % strength. Lumagraft already did
+    the first three (look, shot match, the footage fix); step four is now the
+    "Look strength" slider. It goes into every export: .cube, Resolve nodes
+    and DCTL follow the preview within ΔE 0.30 mean (docs/SCENARIOS.md). CLI:
+    `--strength 80`. His LUTs are his product and are not copied; to match
+    his look, drop a frame grab from one of his videos as the look you like.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,

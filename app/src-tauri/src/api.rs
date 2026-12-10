@@ -392,6 +392,14 @@ impl Session {
         })
     }
 
+    /// How much of the look to use (0..1). Re-renders the preview; every export follows.
+    pub fn set_strength(&mut self, strength: f64, time: f64) -> Result<PreviewView, String> {
+        let m = self.matched.as_mut().ok_or("Run a match first.")?;
+        m.outcome.model.strength = strength.clamp(0.0, 1.0);
+        let tools = self.tools()?;
+        self.render(&tools, time)
+    }
+
     pub fn preview(&mut self, time: f64) -> Result<PreviewView, String> {
         let tools = self.tools()?;
         self.render(&tools, time)
@@ -648,6 +656,11 @@ pub fn preview_at(state: tauri::State<AppState>, time: f64) -> Result<PreviewVie
 }
 
 #[tauri::command(async)]
+pub fn set_strength(state: tauri::State<AppState>, strength: f64, time: f64) -> Result<PreviewView, String> {
+    lock(&state).set_strength(strength, time)
+}
+
+#[tauri::command(async)]
 pub fn export_bundle(state: tauri::State<AppState>, dir: String, name: String, editors: Vec<String>) -> Result<Vec<String>, String> {
     lock(&state).export(&PathBuf::from(dir), &name, &editors)
 }
@@ -792,6 +805,10 @@ mod tests {
         assert!(m.preview.after.len() > 1000 && m.preview.width == 640);
         let p = s.preview(0.8).unwrap();
         assert!((p.time - 0.8).abs() < 1e-9);
+        let soft = s.set_strength(0.7, 0.8).unwrap();
+        assert!(soft.after != p.after, "a weaker look changes the picture");
+        assert_eq!(s.matched.as_ref().unwrap().outcome.model.strength, 0.7);
+        s.set_strength(1.0, 0.8).unwrap();
 
         // A log format is refused for the graded reference; overriding the target works.
         assert!(s.set_space("reference", "vlog-vgamut", "video").is_err());

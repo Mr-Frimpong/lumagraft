@@ -225,6 +225,13 @@ fn scenarios() {
         let (b_sim, b_other, b_still) = if EXTREME_LOOKS.contains(look) { (21.0, 24.0, 21.0) } else { (3.0, 6.5, 8.5) };
         r.judged(kind, look.name().to_string(), "look clip known, .cube", s);
         r.judged(kind, look.name().to_string(), "look clip known, Resolve editable nodes", compare_display(&via_nodes(model, vlog, [1.0; 3], &tgt), &want, display));
+        // Look dialled back to 75 %: the exports must carry exactly what the preview shows.
+        let mut softer = model.clone();
+        softer.strength = 0.75;
+        let conv = WorkingConverter::new(vlog);
+        let shown: Vec<Vec3> = tgt.iter().map(|p| softer.apply_clip(&conv, *p, [1.0; 3])).collect();
+        r.judged(kind, look.name().to_string(), "look at 75 %, .cube vs preview", compare_display(&via_cube(&softer, vlog, [1.0; 3], 65, &tgt), &shown, display));
+        r.judged(kind, look.name().to_string(), "look at 75 %, Resolve nodes vs preview", compare_display(&via_nodes(&softer, vlog, [1.0; 3], &tgt), &shown, display));
         let s = ref_only(*look, &scene_ap1(Scene::General, 60_000, 31), 10, &tgt, vlog);
         r.measured(kind, look.name().to_string(), "graded video, similar scene", s, b_sim);
         let day = encode_camera(&scene_ap1(Scene::DayExterior, 40_000, 98), vlog, 10, 0.0, 3);

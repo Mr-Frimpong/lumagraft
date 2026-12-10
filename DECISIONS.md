@@ -300,3 +300,10 @@ things worse overall (sum of mean ΔE 552 vs 466 with no fix): a warm interior
 and an under-exposed tungsten clip, or a bright day and an over-exposed clip,
 have the same statistics. A white/grey pick and an exposure slider are exact
 when used (ΔE 15.4 to 1.6 on the under-exposed clip) and cost one click.
+
+**D46. Look strength blends in display space against the neutral render.**
+0 % is the footage through the plain neutral rendering (what "before" means
+once log footage is on a Rec.709 timeline), 100 % the full match. It lives in
+the model, so every export and the Resolve node split follow it without
+separate code. Blending against the log picture would be meaningless (flat
+grey), and blending in the working space would shift exposure, not strength.

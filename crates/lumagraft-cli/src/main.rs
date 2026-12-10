@@ -41,6 +41,7 @@ MATCH OPTIONS
   --editors LIST            comma list of resolve,premiere,capcut (default: all)
   --install-premiere-lut    also copy the LUT into Premiere Pro's Input LUT folder for this user
   --install-capcut-lut      also keep a copy of the CapCut LUT in ~/Movies (Mac) or Videos (Windows)/Lumagraft LUTs
+  --strength PCT            how much of the look to use, 0-100 (default 100)
   --no-exposure             do not match exposure
   --no-white-balance        do not match white balance
   --no-skin                 do not give skin tones extra weight
@@ -216,7 +217,11 @@ fn cmd_match(args: &[String]) -> Result<(), String> {
         protect_skin: !f.contains_key("--no-skin"),
         lut_size: 33, fix: None,
     };
-    let outcome = run_match(&req);
+    let mut outcome = run_match(&req);
+    if let Some(v) = f.get("--strength") {
+        let pct: f64 = v.trim_end_matches('%').parse().map_err(|_| "--strength needs a percentage, e.g. 80")?;
+        outcome.model.strength = (pct / 100.0).clamp(0.0, 1.0);
+    }
     println!();
     print!("{}", report_text(&outcome, tspace, src_space));
 

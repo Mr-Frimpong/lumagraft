@@ -18,6 +18,7 @@ pub fn run() {
             api::clear_clip,
             api::match_now,
             api::preview_at,
+            api::set_strength,
             api::export_bundle,
             api::self_test,
             api::tool_status,

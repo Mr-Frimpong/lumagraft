@@ -223,6 +223,8 @@ function syncFix() {
   $("fix-exp").value = f.stops;
   $("fix-exp-val").textContent = (f.stops > 0 ? "+" : "") + Number(f.stops).toFixed(1);
   $("btn-fix-reset").disabled = !on || (f.stops === 0 && !f.white);
+  $("look-strength").disabled = !on;
+  if (!on) { $("look-strength").value = 100; $("look-strength-val").textContent = "100"; }
   $("btn-pick-white").textContent = state.picking ? "Click white or grey in the picture…" : (f.white ? "White picked ✓" : "Pick white / grey");
   $("split").classList.toggle("picking", state.picking);
   $("fix-note").textContent = state.picking ? "" : (f.white || f.stops !== 0)
@@ -245,6 +247,17 @@ $("fix-exp").addEventListener("input", () => {
   clearTimeout(fixTimer);
   fixTimer = setTimeout(() => setFix({ stops: Number($("fix-exp").value) }), 350);
 });
+let strengthTimer = null;
+$("look-strength").addEventListener("input", () => {
+  $("look-strength-val").textContent = $("look-strength").value;
+  clearTimeout(strengthTimer);
+  strengthTimer = setTimeout(async () => {
+    if (!state.match) return;
+    try {
+      showPreview(await invoke("set_strength", { strength: Number($("look-strength").value) / 100, time: state.match.preview.time }));
+    } catch (e) { toast(String(e), true); }
+  }, 120);
+});
 $("btn-pick-white").addEventListener("click", () => { state.picking = !state.picking; syncFix(); });
 $("btn-fix-reset").addEventListener("click", () => { state.picking = false; setFix({ stops: 0, white: null }); });
 $("split").addEventListener("pointerdown", (ev) => {
@@ -262,6 +275,9 @@ async function maybeMatch() {
   setBusy(true, state.clips.source ? "Copying the grade…" : "Matching the look…");
   try {
     state.match = await invoke("match_now", { options: options() });
+    // A new match starts at full strength; keep the strength the person chose.
+    const pct = Number($("look-strength").value);
+    if (pct !== 100) state.match.preview = await invoke("set_strength", { strength: pct / 100, time: state.match.preview.time });
     renderMatch();
   } catch (e) {
     if (String(e).includes("too dark")) state.fix.white = null;
