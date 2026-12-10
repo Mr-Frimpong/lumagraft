@@ -271,3 +271,11 @@ least-squares back-projection over a lattice twice as fine make the
 interpolated LUT follow the look between nodes. CapCut keeps its 33-point file
 and now lands within the target like the 65-point ones.
 
+**D43. The app talks to Resolve itself, not through the DaVinci MCP
+connection.** The MCP connection lets Claude drive Resolve; the installed app
+has to work for any editor without Claude and offline. Both use Resolve's own
+scripting API, so the app's button does what the MCP would do. The MCP was
+used to check the new calls live. Node trees come from a saved PowerGrade
+template because the API has no call to add nodes; labels in the template
+("Balance"/"CST", "Look"/"LUT") tell Lumagraft where its two LUTs go.
+

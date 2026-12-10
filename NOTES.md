@@ -152,6 +152,25 @@ with different scenarios".**
     person's (D41), and CapCut's 33-point LUT missing the target on a hard look
     (D42).
 
+**Your video, 2026-12-10** ("analyse everything in there, add this to the
+app ... at a button press to color grade the footage"). I could not hear its
+audio; I went by stills. It shows an 8-step node grade: 1 S-Log, 2 Color
+Space Transform, 3 Primary Color Correction, 4 Gradient Power Windows,
+5 Diffusion + Halation, 6 Haze + Lens Flare, 7 Curve + Bleach Bypass, 8 LUT.
+
+21. **Node tree in Resolve** (done, D43). Lumagraft now splits its match into
+    a balance LUT (camera, exposure, white balance: the CST/primary steps) and
+    a look LUT (step 8), and puts them on their own nodes of a node tree, leaving
+    the creative nodes (windows, diffusion, halation, haze, curves) for you.
+    Resolve's scripting cannot create nodes, so the tree is a template made
+    once: add the nodes on one clip, run Workspace > Scripts > "Lumagraft - Save
+    Node Template". Without a template, the whole grade goes on one node as
+    before. The split measures the same as one LUT (ΔE 0.19-0.32). Checked live
+    in your Resolve Studio 21.2 with a temporary project (deleted after):
+    GrabStill, ExportStills as .drx, ApplyGradeFromDRX and node labels all
+    work; the multi-node case is tested with stand-ins only, because a
+    multi-node grade cannot be made by script.
+
 ## Known gaps (not yet verified, stated plainly)
 
 - No real camera footage has been through Lumagraft yet. Detection of Sony,
